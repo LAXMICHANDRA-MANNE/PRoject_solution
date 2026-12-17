@@ -3,14 +3,17 @@ Interactive Streamlit Role-Switcher Dashboard for BFSI-01 Smart Data Masking Sys
 
 Communicates with the FastAPI + JWT gateway (with PBKDF2 credential verification)
 or runs directly against the embedded local engine when deployed standalone (e.g., Streamlit Cloud).
+When a remote PostgreSQL or MySQL instance is not configured/reachable, falls back
+gracefully to SQLite execution while generating live dialect-specific SQL AST previews.
 """
 
 from __future__ import annotations
 
+import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 import pandas as pd
 import requests
@@ -26,6 +29,9 @@ from src.audit.logger import AuditEntry, AuditLogger
 from src.db.checksum import compute_database_snapshot
 from src.db.connector import DatabaseConnector
 from src.engine import MaskingEngine, MaskingEngineError
+from src.engine.guard import enforce_inference_guard
+from src.engine.rewriter import rewrite_query_ast
+from src.engine.validator import validate_and_normalize_sql
 from src.policy.registry import PolicyEngine
 from src.scanner.detector import PIIScanner
 
@@ -80,11 +86,38 @@ PRESET_QUERIES: Dict[str, str] = {
 }
 
 
-@st.cache_resource
-def _init_backend_services(backend: str) -> Tuple[Dict[str, Any] | None, str | None]:
-    """Initialize backend services safely without crashing the UI if a DB is offline."""
+def _resolve_secret_db_url(backend: str) -> Optional[str]:
+    """Read optional POSTGRES_URL or MYSQL_URL from Streamlit Secrets or environment."""
+    key = {"postgres": "POSTGRES_URL", "mysql": "MYSQL_URL"}.get(backend)
+    if not key:
+        return None
+    env_val = os.getenv(key, "").strip()
+    if env_val:
+        return env_val
     try:
-        connector = DatabaseConnector(backend=backend)
+        if key in st.secrets:
+            val = str(st.secrets[key]).strip()
+            if val:
+                return val
+    except Exception:
+        pass
+    return None
+
+
+@st.cache_resource
+def _init_backend_services(
+    backend: str,
+    db_url_override: Optional[str] = None,
+) -> Tuple[Dict[str, Any] | None, str | None, bool]:
+    """
+    Initialize backend services. Returns (services, fallback_notice, is_live_target).
+
+    If postgres/mysql is unreachable (e.g. Streamlit Community Cloud without an external
+    DB URL), falls back to SQLite execution while keeping target dialect AST transpilation.
+    """
+    live_error: Optional[str] = None
+    try:
+        connector = DatabaseConnector(backend=backend, db_url=db_url_override)
         connector.ping()
         scanner = PIIScanner()
         report = scanner.scan_database(connector)
@@ -97,14 +130,45 @@ def _init_backend_services(backend: str) -> Tuple[Dict[str, Any] | None, str | N
             "report": report,
             "policy_engine": policy_engine,
             "audit_logger": audit_logger,
-        }, None
+            "target_dialect": backend,
+        }, None, True
     except Exception as exc:
-        return None, str(exc)
+        live_error = str(exc)
+
+    if backend == "sqlite":
+        return None, live_error, False
+
+    # Graceful fallback to bundled SQLite so demo stays functional on Streamlit Cloud.
+    try:
+        fallback_conn = DatabaseConnector(backend="sqlite")
+        fallback_conn.ping()
+        scanner = PIIScanner()
+        report = scanner.scan_database(fallback_conn)
+        policy_engine = PolicyEngine()
+        policy_engine.load_scan_tags(report.to_tag_map())
+        audit_logger = AuditLogger()
+        notice = (
+            f"No live `{backend}` server reachable (`{live_error.splitlines()[0]}`). "
+            f"Running in **dialect preview + SQLite execution fallback** mode "
+            f"(showing exact `{backend}` AST-rewritten SQL alongside live masked results). "
+            f"To connect a live `{backend}` database, set `{'POSTGRES_URL' if backend == 'postgres' else 'MYSQL_URL'}` "
+            f"in Streamlit Secrets or run Docker Compose locally."
+        )
+        return {
+            "connector": fallback_conn,
+            "scanner": scanner,
+            "report": report,
+            "policy_engine": policy_engine,
+            "audit_logger": audit_logger,
+            "target_dialect": backend,
+        }, notice, False
+    except Exception as fallback_exc:
+        return None, f"{live_error} | Fallback SQLite failed: {fallback_exc}", False
 
 
 def _api_available(api_url: str) -> bool:
     try:
-        resp = requests.get(f"{api_url}/health", timeout=1.0)
+        resp = requests.get(f"{api_url}/health", timeout=0.8)
         return resp.status_code == 200
     except requests.RequestException:
         return False
@@ -142,7 +206,30 @@ def _run_via_api(
     return query_resp.json()
 
 
-def _run_locally(services: Dict[str, Any], username: str, role: str, sql: str, backend: str) -> Dict[str, Any]:
+def _transpile_target_sql(
+    services: Dict[str, Any],
+    sql: str,
+    role: str,
+    target_dialect: str,
+) -> str:
+    """Generate the exact masked SQL for postgres/mysql even when executing on SQLite fallback."""
+    connector: DatabaseConnector = services["connector"]
+    policy_engine: PolicyEngine = services["policy_engine"]
+    schema = connector.get_schema()
+    validated = validate_and_normalize_sql(sql=sql, schema=schema, dialect=target_dialect)
+    enforce_inference_guard(validated=validated, role=role, policy_engine=policy_engine, schema=schema)
+    rewritten = rewrite_query_ast(validated=validated, role=role, policy_engine=policy_engine, schema=schema)
+    return rewritten.rewritten_sql
+
+
+def _run_locally(
+    services: Dict[str, Any],
+    username: str,
+    role: str,
+    sql: str,
+    target_dialect: str,
+    is_live_target: bool,
+) -> Dict[str, Any]:
     connector: DatabaseConnector = services["connector"]
     policy_engine: PolicyEngine = services["policy_engine"]
     audit_logger: AuditLogger = services["audit_logger"]
@@ -151,13 +238,18 @@ def _run_locally(services: Dict[str, Any], username: str, role: str, sql: str, b
     now_iso = datetime.now(timezone.utc).isoformat()
     try:
         res = engine.execute_query(sql=sql, role=role)
+        display_sql = (
+            res.rewritten_sql
+            if is_live_target
+            else _transpile_target_sql(services, sql=sql, role=role, target_dialect=target_dialect)
+        )
     except MaskingEngineError as exc:
         audit_logger.log_event(
             AuditEntry(
                 ts_utc=now_iso,
                 username=username,
                 role=role,
-                backend=backend,
+                backend=target_dialect,
                 status="BLOCKED",
                 error_code=exc.code,
                 error_message=str(exc),
@@ -172,10 +264,10 @@ def _run_locally(services: Dict[str, Any], username: str, role: str, sql: str, b
             ts_utc=now_iso,
             username=username,
             role=role,
-            backend=res.backend,
+            backend=target_dialect if is_live_target else f"{target_dialect}->sqlite_fallback",
             status="ALLOWED",
             original_sql=res.original_sql,
-            rewritten_sql=res.rewritten_sql,
+            rewritten_sql=display_sql,
             tags_triggered=sorted({d.tag for d in res.decisions}),
             row_count=res.row_count,
             latency_ms=res.total_ms,
@@ -183,9 +275,10 @@ def _run_locally(services: Dict[str, Any], username: str, role: str, sql: str, b
     )
     return {
         "role": res.role,
-        "backend": res.backend,
+        "backend": target_dialect,
+        "is_live_target": is_live_target,
         "original_sql": res.original_sql,
-        "rewritten_sql": res.rewritten_sql,
+        "rewritten_sql": display_sql,
         "columns": res.columns,
         "rows": res.rows,
         "row_count": res.row_count,
@@ -243,29 +336,37 @@ def render_dashboard() -> None:
             required=True,
             key="backend_selector",
         )
-        api_url = st.text_input("FastAPI gateway URL", value=settings.api_base_url, key="api_url_input")
+
+        with st.expander("Gateway connection settings"):
+            api_url = st.text_input("FastAPI gateway URL", value=settings.api_base_url, key="api_url_input")
+
+        db_url_override = _resolve_secret_db_url(backend)
         use_api = _api_available(api_url)
-        st.write(f"Gateway mode: **{'FastAPI + JWT' if use_api else 'Embedded engine (direct)'}**")
+
+    services, fallback_notice, is_live_target = _init_backend_services(backend, db_url_override)
+    if services is None:
+        st.error(
+            f"Database initialization failed: {fallback_notice}",
+            title="Database unavailable",
+        )
+        return
+
+    with st.sidebar:
+        mode_label = (
+            "FastAPI + JWT (Live)"
+            if (use_api and is_live_target)
+            else f"Embedded Engine ({backend} live)"
+            if is_live_target
+            else f"Dialect Preview ({backend} AST + SQLite data)"
+        )
+        st.write(f"Runtime mode: **{mode_label}**")
         st.caption(
-            "Controlled demo mode issues JWTs from seeded demo credentials. "
+            "Controlled demo mode uses seeded credentials. "
             "Production deployments must integrate enterprise SSO/IdP."
         )
 
-    services, db_error = _init_backend_services(backend)
-    if db_error:
-        st.error(
-            f"Backend `{backend}` is currently unreachable: {db_error}\n\n"
-            "If running PostgreSQL or MySQL via Docker, start Docker Desktop and run "
-            "`docker compose up -d` inside `Problem_statement_requirement/B1_Smart_Data_Masking_PII`, "
-            "or switch Target database backend back to `sqlite`.",
-            title="Database connection unavailable",
-        )
-        if st.button("Retry backend connection", icon=":material/refresh:", key="retry_db_btn"):
-            st.cache_resource.clear()
-            st.rerun()
-        return
-
-    assert services is not None
+    if fallback_notice:
+        st.info(fallback_notice, title=f"Using {backend} dialect preview with SQLite execution")
 
     tab_query, tab_compare, tab_scan, tab_audit = st.tabs(
         ["Query console", "Side-by-side role comparison", "PII scanner & overrides", "Audit & integrity"]
@@ -282,10 +383,17 @@ def render_dashboard() -> None:
 
         if st.button("Execute masked query", type="primary", icon=":material/play_arrow:", key="run_query_btn"):
             try:
-                if use_api:
+                if use_api and is_live_target:
                     res = _run_via_api(api_url, active_user.username, demo_password, sql_input, backend)
                 else:
-                    res = _run_locally(services, active_user.username, active_user.role, sql_input, backend)
+                    res = _run_locally(
+                        services,
+                        active_user.username,
+                        active_user.role,
+                        sql_input,
+                        target_dialect=backend,
+                        is_live_target=is_live_target,
+                    )
 
                 m1, m2, m3, m4 = st.columns(4)
                 m1.metric("Active role", res["role"], border=True)
@@ -293,7 +401,8 @@ def render_dashboard() -> None:
                 m3.metric("AST rewrite overhead", f"{res['metrics']['rewrite_ms']:.2f} ms", border=True)
                 m4.metric("Total execution", f"{res['metrics']['total_ms']:.2f} ms", border=True)
 
-                with st.expander("Rewritten SQL sent to database", expanded=True):
+                expander_label = f"Rewritten SQL ({backend} dialect)"
+                with st.expander(expander_label, expanded=True):
                     st.code(res["rewritten_sql"], language="sql")
 
                 st.dataframe(
@@ -337,10 +446,17 @@ def render_dashboard() -> None:
                 with cols[idx]:
                     st.markdown(f"### {role_name} (`{u.username}`)")
                     try:
-                        if use_api:
+                        if use_api and is_live_target:
                             out = _run_via_api(api_url, u.username, demo_password, compare_sql, backend)
                         else:
-                            out = _run_locally(services, u.username, u.role, compare_sql, backend)
+                            out = _run_locally(
+                                services,
+                                u.username,
+                                u.role,
+                                compare_sql,
+                                target_dialect=backend,
+                                is_live_target=is_live_target,
+                            )
                         st.caption(f"Rewrite: {out['metrics']['rewrite_ms']:.2f} ms | Rows: {out['row_count']}")
                         st.dataframe(
                             pd.DataFrame(out["rows"]),

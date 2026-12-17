@@ -1,6 +1,6 @@
 # Reproducible Verification Evidence
 
-Generated at: `2026-12-17T17:20:01.538365+00:00`
+Generated at: `2026-12-17T18:18:40.006458+00:00`
 
 ## 1. PII Scanner Confusion Matrix (Saffron Bank — 120 Columns)
 
@@ -26,46 +26,47 @@ platform darwin -- Python 3.11.8, pytest-9.2.0, pluggy-1.7.0 -- /Users/chandanma
 cachedir: .pytest_cache
 rootdir: /Users/chandanmanne/Desktop/INFOSYS_PRO/smart_data_masking
 plugins: anyio-4.16.0
-collecting ... collected 38 items
+collecting ... collected 39 items
 
 tests/test_api.py::test_auth_rejects_invalid_credentials PASSED          [  2%]
 tests/test_api.py::test_api_role_isolation_audit_scrubbing_and_zero_db_mutation PASSED [  5%]
 tests/test_cross_db_parity.py::test_rfc2104_hmac_matches_across_sqlite_postgres_mysql_formulas PASSED [  7%]
 tests/test_cross_db_parity.py::test_twenty_queries_rewrite_across_all_three_dialects PASSED [ 10%]
-tests/test_cross_db_parity.py::test_twenty_queries_execute_cleanly_on_sqlite PASSED [ 13%]
+tests/test_cross_db_parity.py::test_twenty_queries_execute_cleanly_on_sqlite PASSED [ 12%]
 tests/test_engine_security.py::test_blocks_sql_injection_and_mutations[DROP TABLE customers] PASSED [ 15%]
-tests/test_engine_security.py::test_blocks_sql_injection_and_mutations[DELETE FROM accounts WHERE account_no = '50677315368877'] PASSED [ 18%]
-tests/test_engine_security.py::test_blocks_sql_injection_and_mutations[UPDATE customers SET mob_no = '0000000000'] PASSED [ 21%]
+tests/test_engine_security.py::test_blocks_sql_injection_and_mutations[DELETE FROM accounts WHERE account_no = '50677315368877'] PASSED [ 17%]
+tests/test_engine_security.py::test_blocks_sql_injection_and_mutations[UPDATE customers SET mob_no = '0000000000'] PASSED [ 20%]
 tests/test_engine_security.py::test_blocks_sql_injection_and_mutations[INSERT INTO branches (branch_code) VALUES ('999999')] PASSED [ 23%]
-tests/test_engine_security.py::test_blocks_sql_injection_and_mutations[ALTER TABLE customers ADD COLUMN hacked TEXT] PASSED [ 26%]
+tests/test_engine_security.py::test_blocks_sql_injection_and_mutations[ALTER TABLE customers ADD COLUMN hacked TEXT] PASSED [ 25%]
 tests/test_engine_security.py::test_blocks_sql_injection_and_mutations[PRAGMA table_info(customers)] PASSED [ 28%]
-tests/test_engine_security.py::test_blocks_sql_injection_and_mutations[ATTACH DATABASE '/tmp/x.db' AS x] PASSED [ 31%]
-tests/test_engine_security.py::test_blocks_sql_injection_and_mutations[EXPLAIN SELECT pan_no FROM kyc_records] PASSED [ 34%]
-tests/test_engine_security.py::test_blocks_sql_injection_and_mutations[VALUES ('leak')] PASSED [ 36%]
-tests/test_engine_security.py::test_blocks_sql_injection_and_mutations[SELECT customer_id FROM customers; DROP TABLE accounts;] PASSED [ 39%]
-tests/test_engine_security.py::test_blocks_sql_injection_and_mutations[SELECT name FROM sqlite_master WHERE type='table'] PASSED [ 42%]
-tests/test_engine_security.py::test_blocks_sql_injection_and_mutations[SELECT load_extension('evil.so') FROM branches LIMIT 1] PASSED [ 44%]
-tests/test_engine_security.py::test_blocks_inference_and_expression_bypass[Support-SELECT customer_id, curr_bal FROM accounts WHERE curr_bal > 100000] PASSED [ 47%]
-tests/test_engine_security.py::test_blocks_inference_and_expression_bypass[Support-SELECT customer_id FROM kyc_records WHERE pan_no LIKE 'A%'] PASSED [ 50%]
-tests/test_engine_security.py::test_blocks_inference_and_expression_bypass[Support-SELECT customer_id, curr_bal FROM accounts ORDER BY curr_bal DESC LIMIT 5] PASSED [ 52%]
-tests/test_engine_security.py::test_blocks_inference_and_expression_bypass[Support-SELECT curr_bal FROM accounts ORDER BY 1 DESC LIMIT 5] PASSED [ 55%]
-tests/test_engine_security.py::test_blocks_inference_and_expression_bypass[Analyst-SELECT customer_id FROM kyc_records WHERE aadhaar_no = '2511 2909 9946'] PASSED [ 57%]
-tests/test_engine_security.py::test_blocks_inference_and_expression_bypass[Support-SELECT SUBSTR(aadhaar_no, 1, 4) AS leak FROM kyc_records LIMIT 5] PASSED [ 60%]
-tests/test_engine_security.py::test_blocks_inference_and_expression_bypass[Support-SELECT COALESCE(pan_no, 'NONE') FROM kyc_records LIMIT 5] PASSED [ 63%]
-tests/test_engine_security.py::test_blocks_inference_and_expression_bypass[Support-SELECT CAST(curr_bal AS TEXT) FROM accounts LIMIT 5] PASSED [ 65%]
-tests/test_engine_security.py::test_blocks_inference_and_expression_bypass[Support-SELECT curr_bal + 0 AS leak FROM accounts LIMIT 5] PASSED [ 68%]
-tests/test_engine_security.py::test_blocks_inference_and_expression_bypass[Support-SELECT MAX(curr_bal) AS max_bal FROM accounts] PASSED [ 71%]
-tests/test_engine_security.py::test_blocks_inference_and_expression_bypass[Support-SELECT acct_type FROM accounts GROUP BY acct_type HAVING SUM(curr_bal) > 1000] PASSED [ 73%]
-tests/test_engine_security.py::test_blocks_inference_and_expression_bypass[Analyst-SELECT GROUP_CONCAT(pan_no) FROM kyc_records LIMIT 1] PASSED [ 76%]
-tests/test_engine_security.py::test_blocks_inference_and_expression_bypass[Support-inference_sql12] PASSED [ 78%]
-tests/test_engine_security.py::test_blocks_inference_and_expression_bypass[Support-inference_sql13] PASSED [ 81%]
-tests/test_engine_security.py::test_blocks_inference_and_expression_bypass[Support-inference_sql14] PASSED [ 84%]
-tests/test_engine_security.py::test_select_star_and_nested_subquery_mask_properly PASSED [ 86%]
-tests/test_engine_security.py::test_union_still_masks_all_branches PASSED [ 89%]
-tests/test_engine_security.py::test_deny_by_default_on_unknown_column PASSED [ 92%]
-tests/test_scanner.py::test_scanner_f1_score_and_confusion_matrix PASSED [ 94%]
-tests/test_scanner.py::test_scanner_generalizes_to_unseen_schema PASSED  [ 97%]
-tests/test_ui.py::test_streamlit_app_renders_and_runs_query_across_roles PASSED [100%]
+tests/test_engine_security.py::test_blocks_sql_injection_and_mutations[ATTACH DATABASE '/tmp/x.db' AS x] PASSED [ 30%]
+tests/test_engine_security.py::test_blocks_sql_injection_and_mutations[EXPLAIN SELECT pan_no FROM kyc_records] PASSED [ 33%]
+tests/test_engine_security.py::test_blocks_sql_injection_and_mutations[VALUES ('leak')] PASSED [ 35%]
+tests/test_engine_security.py::test_blocks_sql_injection_and_mutations[SELECT customer_id FROM customers; DROP TABLE accounts;] PASSED [ 38%]
+tests/test_engine_security.py::test_blocks_sql_injection_and_mutations[SELECT name FROM sqlite_master WHERE type='table'] PASSED [ 41%]
+tests/test_engine_security.py::test_blocks_sql_injection_and_mutations[SELECT load_extension('evil.so') FROM branches LIMIT 1] PASSED [ 43%]
+tests/test_engine_security.py::test_blocks_inference_and_expression_bypass[Support-SELECT customer_id, curr_bal FROM accounts WHERE curr_bal > 100000] PASSED [ 46%]
+tests/test_engine_security.py::test_blocks_inference_and_expression_bypass[Support-SELECT customer_id FROM kyc_records WHERE pan_no LIKE 'A%'] PASSED [ 48%]
+tests/test_engine_security.py::test_blocks_inference_and_expression_bypass[Support-SELECT customer_id, curr_bal FROM accounts ORDER BY curr_bal DESC LIMIT 5] PASSED [ 51%]
+tests/test_engine_security.py::test_blocks_inference_and_expression_bypass[Support-SELECT curr_bal FROM accounts ORDER BY 1 DESC LIMIT 5] PASSED [ 53%]
+tests/test_engine_security.py::test_blocks_inference_and_expression_bypass[Analyst-SELECT customer_id FROM kyc_records WHERE aadhaar_no = '2511 2909 9946'] PASSED [ 56%]
+tests/test_engine_security.py::test_blocks_inference_and_expression_bypass[Support-SELECT SUBSTR(aadhaar_no, 1, 4) AS leak FROM kyc_records LIMIT 5] PASSED [ 58%]
+tests/test_engine_security.py::test_blocks_inference_and_expression_bypass[Support-SELECT COALESCE(pan_no, 'NONE') FROM kyc_records LIMIT 5] PASSED [ 61%]
+tests/test_engine_security.py::test_blocks_inference_and_expression_bypass[Support-SELECT CAST(curr_bal AS TEXT) FROM accounts LIMIT 5] PASSED [ 64%]
+tests/test_engine_security.py::test_blocks_inference_and_expression_bypass[Support-SELECT curr_bal + 0 AS leak FROM accounts LIMIT 5] PASSED [ 66%]
+tests/test_engine_security.py::test_blocks_inference_and_expression_bypass[Support-SELECT MAX(curr_bal) AS max_bal FROM accounts] PASSED [ 69%]
+tests/test_engine_security.py::test_blocks_inference_and_expression_bypass[Support-SELECT acct_type FROM accounts GROUP BY acct_type HAVING SUM(curr_bal) > 1000] PASSED [ 71%]
+tests/test_engine_security.py::test_blocks_inference_and_expression_bypass[Analyst-SELECT GROUP_CONCAT(pan_no) FROM kyc_records LIMIT 1] PASSED [ 74%]
+tests/test_engine_security.py::test_blocks_inference_and_expression_bypass[Support-inference_sql12] PASSED [ 76%]
+tests/test_engine_security.py::test_blocks_inference_and_expression_bypass[Support-inference_sql13] PASSED [ 79%]
+tests/test_engine_security.py::test_blocks_inference_and_expression_bypass[Support-inference_sql14] PASSED [ 82%]
+tests/test_engine_security.py::test_select_star_and_nested_subquery_mask_properly PASSED [ 84%]
+tests/test_engine_security.py::test_union_still_masks_all_branches PASSED [ 87%]
+tests/test_engine_security.py::test_deny_by_default_on_unknown_column PASSED [ 89%]
+tests/test_scanner.py::test_scanner_f1_score_and_confusion_matrix PASSED [ 92%]
+tests/test_scanner.py::test_scanner_generalizes_to_unseen_schema PASSED  [ 94%]
+tests/test_ui.py::test_streamlit_app_renders_and_runs_query_across_roles PASSED [ 97%]
+tests/test_ui.py::test_streamlit_app_postgres_fallback_shows_dialect_preview_without_crash PASSED [100%]
 
 =============================== warnings summary ===============================
 .venv/lib/python3.11/site-packages/fastapi/testclient.py:1
@@ -73,7 +74,7 @@ tests/test_ui.py::test_streamlit_app_renders_and_runs_query_across_roles PASSED 
     from starlette.testclient import TestClient as TestClient  # noqa
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-======================== 38 passed, 1 warning in 3.15s =========================
+======================== 39 passed, 1 warning in 3.43s =========================
 ```
 
 ---
@@ -84,18 +85,18 @@ tests/test_ui.py::test_streamlit_app_renders_and_runs_query_across_roles PASSED 
 === Latency Benchmark on 100,000-row transactions table ===
 
 Query: transactions_point_scan_500
-  Raw DB median:         0.63 ms
-  Masked proxy median:   8.19 ms
-  AST rewrite median:    1.05 ms
-  Added overhead:        7.57 ms (target < 50.00 ms)
+  Raw DB median:         0.62 ms
+  Masked proxy median:   8.09 ms
+  AST rewrite median:    1.01 ms
+  Added overhead:        7.47 ms (target < 50.00 ms)
 
 Query: transactions_full_scan_aggregate
-  Raw DB median:        36.55 ms
-  Masked proxy median:  37.07 ms
-  AST rewrite median:    0.59 ms
-  Added overhead:        0.52 ms (target < 50.00 ms)
+  Raw DB median:        36.53 ms
+  Masked proxy median:  37.10 ms
+  AST rewrite median:    0.61 ms
+  Added overhead:        0.57 ms (target < 50.00 ms)
 
-Max median overhead: 7.57 ms -> PASS
+Max median overhead: 7.47 ms -> PASS
 ```
 
 ---

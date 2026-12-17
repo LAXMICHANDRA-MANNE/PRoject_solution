@@ -29,3 +29,15 @@ def test_streamlit_app_renders_and_runs_query_across_roles() -> None:
     at.button(key="run_compare_btn").click().run()
     assert not at.exception
     assert not at.error
+
+
+def test_streamlit_app_postgres_fallback_shows_dialect_preview_without_crash() -> None:
+    at = AppTest.from_file(str(PROJECT_ROOT / "streamlit_app.py"), default_timeout=15).run()
+    at.get("button_group")[0].set_value("postgres").run()
+    assert not at.exception
+    assert not at.error
+
+    at.button(key="run_query_btn").click().run()
+    assert not at.exception
+    assert not at.error
+    assert len(at.dataframe) >= 1
