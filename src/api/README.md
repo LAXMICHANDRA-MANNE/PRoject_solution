@@ -1,0 +1,19 @@
+# `src/api/` — FastAPI + JWT Gateway
+
+## Aim & Role in Architecture
+Exposes the masking engine over a clean REST interface secured with JWT role claims (`Admin`, `Support`, `Analyst`). Ensures every client—whether the Streamlit dashboard, curl/Postman, or automated tests—passes through the exact same authentication, query validation, rewriting, and audit pipeline.
+
+## Files in This Folder
+- **`__init__.py`**: Package marker.
+- **`auth.py`**: Loads sample users from `B1_Smart_Data_Masking_PII/data/users.csv`, issues signed JWT tokens containing `sub` (username) and `role`, and provides FastAPI dependency guards (`get_current_user`, `require_admin`).
+- **`app.py`**: FastAPI application exposing:
+  - `GET /health` — DB connectivity and policy status
+  - `POST /auth/login` — Token issuance for demo roles
+  - `POST /scan` — Runs/returns automated PII classification report
+  - `GET /policies` & `PUT /policies/override` — Inspect RBAC rules and apply manual column tag overrides
+  - `POST /query` — Validates, rewrites, executes masked SQL, and logs audit event
+  - `GET /audit` — Fetches recent audit events (Admin view)
+
+## How It Helps & Links to Other Folders
+- Orchestrates [`../scanner/`](../scanner/README.md), [`../policy/`](../policy/README.md), [`../engine/`](../engine/README.md), [`../db/`](../db/README.md), and [`../audit/`](../audit/README.md).
+- Primary backend consumed by [`../../ui/`](../../ui/README.md) and [`../../tests/`](../../tests/README.md).

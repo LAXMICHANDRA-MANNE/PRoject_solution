@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.db
+!saffron_bank.db
+.env
+.pytest_cache/
+pytest-of-*/
+.DS_Store
+audit_data/
+*.log

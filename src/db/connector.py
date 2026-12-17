@@ -1,0 +1,232 @@
+"""Database-agnostic read-only connector supporting SQLite, PostgreSQL, and MySQL."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import sqlite3
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+from urllib.parse import quote
+
+from sqlalchemy import create_engine, event, inspect, text
+from sqlalchemy.engine import Engine
+
+from config.settings import SQLITE_DB_PATH, settings
+
+
+@dataclass(frozen=True)
+class ColumnMetadata:
+    """Normalized metadata for a single database column."""
+
+    name: str
+    data_type: str
+    nullable: bool
+    primary_key: bool = False
+
+
+@dataclass(frozen=True)
+class TableMetadata:
+    """Normalized metadata for a database table."""
+
+    name: str
+    columns: List[ColumnMetadata]
+
+    @property
+    def column_names(self) -> List[str]:
+        return [col.name for col in self.columns]
+
+
+class DatabaseConnector:
+    """
+    Read-only SQLAlchemy abstraction layer across SQLite, PostgreSQL, and MySQL.
+
+    Enforces read-only session modes at connection time so no masked query or
+    scanner routine can mutate underlying bank tables.
+    """
+
+    def __init__(
+        self,
+        backend: str = "sqlite",
+        db_url: Optional[str] = None,
+        hmac_key: Optional[str] = None,
+    ) -> None:
+        self.backend = self._normalize_backend(backend)
+        self.db_url = db_url or settings.get_db_url(self.backend)
+        self.hmac_key = (hmac_key or settings.hmac_key).encode("utf-8")
+        self.engine: Engine = self._build_engine()
+        self._schema_cache: Optional[Dict[str, TableMetadata]] = None
+
+    @staticmethod
+    def _normalize_backend(backend: str) -> str:
+        name = backend.strip().lower()
+        if name == "postgresql":
+            return "postgres"
+        if name not in {"sqlite", "postgres", "mysql"}:
+            raise ValueError(f"Unsupported database backend: {backend}")
+        return name
+
+    @property
+    def sqlglot_dialect(self) -> str:
+        """Return the matching sqlglot dialect identifier for this backend."""
+        return self.backend
+
+    def _hmac_mask(self, value: Any) -> Optional[str]:
+        """Compute deterministic 16-hex-char HMAC-SHA256 pseudonym token."""
+        if value is None:
+            return None
+        digest = hmac.new(self.hmac_key, str(value).encode("utf-8"), hashlib.sha256).hexdigest()
+        return f"tok_{digest[:16]}"
+
+    def _build_engine(self) -> Engine:
+        if self.backend == "sqlite":
+            # Prefer URI mode=ro when pointing at an on-disk SQLite database file.
+            sqlite_path = self.db_url.replace("sqlite:///", "", 1)
+            if sqlite_path and sqlite_path != ":memory:":
+                resolved = Path(sqlite_path).resolve()
+                uri = f"file:{quote(str(resolved))}?mode=ro"
+                engine = create_engine(
+                    "sqlite://",
+                    creator=lambda: sqlite3.connect(uri, uri=True, check_same_thread=False),
+                    future=True,
+                )
+            else:
+                engine = create_engine(
+                    self.db_url,
+                    connect_args={"check_same_thread": False},
+                    future=True,
+                )
+
+            @event.listens_for(engine, "connect")
+            def _configure_sqlite(dbapi_conn: sqlite3.Connection, _record: Any) -> None:
+                dbapi_conn.execute("PRAGMA query_only = ON;")
+                dbapi_conn.create_function("hmac_mask", 1, self._hmac_mask)
+
+            return engine
+
+        if self.backend == "postgres":
+            engine = create_engine(
+                self.db_url,
+                pool_pre_ping=True,
+                connect_args={"options": "-c default_transaction_read_only=on"},
+                future=True,
+            )
+            return engine
+
+        # MySQL read-only session setup
+        engine = create_engine(self.db_url, pool_pre_ping=True, future=True)
+
+        @event.listens_for(engine, "connect")
+        def _configure_mysql(dbapi_conn: Any, _record: Any) -> None:
+            cursor = dbapi_conn.cursor()
+            try:
+                cursor.execute("SET SESSION TRANSACTION READ ONLY;")
+            finally:
+                cursor.close()
+
+        return engine
+
+    def ping(self) -> bool:
+        """Verify database reachability with a lightweight read-only check."""
+        with self.engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+        return True
+
+    def get_schema(self, refresh: bool = False) -> Dict[str, TableMetadata]:
+        """Inspect and cache all tables and columns preserving exact identifier case."""
+        if self._schema_cache is not None and not refresh:
+            return self._schema_cache
+
+        inspector = inspect(self.engine)
+        tables: Dict[str, TableMetadata] = {}
+        for table_name in sorted(inspector.get_table_names()):
+            pk_info = inspector.get_pk_constraint(table_name) or {}
+            pk_cols = set(pk_info.get("constrained_columns") or [])
+            cols: List[ColumnMetadata] = []
+            for col in inspector.get_columns(table_name):
+                cols.append(
+                    ColumnMetadata(
+                        name=col["name"],
+                        data_type=str(col["type"]),
+                        nullable=bool(col.get("nullable", True)),
+                        primary_key=col["name"] in pk_cols,
+                    )
+                )
+            tables[table_name] = TableMetadata(name=table_name, columns=cols)
+
+        self._schema_cache = tables
+        return tables
+
+    def quote_identifier(self, identifier: str) -> str:
+        """Quote table or column identifier safely for the active SQL dialect."""
+        if self.backend == "mysql":
+            escaped = identifier.replace("`", "``")
+            return f"`{escaped}`"
+        escaped = identifier.replace('"', '""')
+        return f'"{escaped}"'
+
+    def execute_query(
+        self,
+        sql: str,
+        params: Optional[Dict[str, Any]] = None,
+    ) -> Tuple[List[str], List[Dict[str, Any]], float]:
+        """
+        Execute a validated read-only SQL query and return (columns, rows, elapsed_ms).
+        """
+        started = time.perf_counter()
+        with self.engine.connect() as conn:
+            result = conn.execute(text(sql), params or {})
+            columns = list(result.keys())
+            rows = [dict(zip(columns, row)) for row in result.fetchall()]
+        elapsed_ms = (time.perf_counter() - started) * 1000.0
+        return columns, rows, elapsed_ms
+
+    def sample_non_null_values(
+        self,
+        table: str,
+        column: str,
+        limit: int = 200,
+    ) -> List[Any]:
+        """
+        Sample non-null values from a column so sparse columns like col_7 are
+        evaluated accurately without scanning empty rows.
+        """
+        schema = self.get_schema()
+        if table not in schema:
+            raise KeyError(f"Unknown table: {table}")
+        valid_cols = {c.name for c in schema[table].columns}
+        if column not in valid_cols:
+            raise KeyError(f"Unknown column: {table}.{column}")
+
+        q_table = self.quote_identifier(table)
+        q_col = self.quote_identifier(column)
+        sql = (
+            f"SELECT {q_col} FROM {q_table} "
+            f"WHERE {q_col} IS NOT NULL "
+            f"LIMIT :limit"
+        )
+        with self.engine.connect() as conn:
+            rows = conn.execute(text(sql), {"limit": int(limit)}).fetchall()
+        return [row[0] for row in rows if row[0] is not None and str(row[0]).strip() != ""]
+
+    def get_table_row_counts(self) -> Dict[str, int]:
+        """Return exact row counts for every table in the connected database."""
+        counts: Dict[str, int] = {}
+        schema = self.get_schema()
+        with self.engine.connect() as conn:
+            for table_name in schema:
+                q_table = self.quote_identifier(table_name)
+                count = conn.execute(text(f"SELECT COUNT(*) FROM {q_table}")).scalar_one()
+                counts[table_name] = int(count)
+        return counts
+
+    def close(self) -> None:
+        """Dispose underlying SQLAlchemy connection pool."""
+        self.engine.dispose()
+
+
+def default_sqlite_exists() -> bool:
+    """Check whether the packaged Saffron Bank SQLite database is present."""
+    return SQLITE_DB_PATH.exists()

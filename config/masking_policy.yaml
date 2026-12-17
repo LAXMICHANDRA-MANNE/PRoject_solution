@@ -1,0 +1,89 @@
+# Role-Based Dynamic Data Masking Policy
+# Evaluated by src/policy/registry.py and enforced by src/engine/rewriter.py.
+# Supported actions:
+#   RAW        - Return original stored value
+#   PARTIAL    - Keep configured prefix/suffix characters and mask middle
+#   HASH       - Deterministic HMAC-SHA256 hex token (preserves join/group parity)
+#   REDACT     - Replace with static placeholder string
+#   SCRUB_TEXT - Inline regex masking of embedded PII inside free-text/JSON
+#   DENY       - Reject or replace unknown/unauthorized fields
+
+version: "1.0"
+
+# Deny-by-default invariant: any column without a known tag gets DENY for non-Admin roles.
+default_action: "DENY"
+unknown_tag: "UNKNOWN"
+
+redaction_labels:
+  DENY: "[DENIED_BY_POLICY]"
+  REDACT: "[REDACTED]"
+  FINANCIAL_REDACT: "[RESTRICTED]"
+
+partial_formats:
+  PII_CARD:
+    keep_first: 4
+    keep_last: 4
+    mask_char: "X"
+    format: "card_4_4"       # Produces 4111-XXXX-XXXX-1111
+  PII_GOV_ID:
+    keep_first: 0
+    keep_last: 4
+    mask_char: "X"
+  PII_CONTACT:
+    keep_first: 2
+    keep_last: 4
+    mask_char: "*"
+  PII_IDENTITY:
+    keep_first: 1
+    keep_last: 0
+    mask_char: "*"
+  INTERNAL_REF:
+    keep_first: 0
+    keep_last: 4
+    mask_char: "X"
+
+roles:
+  Admin:
+    description: "Authorized security/database administrator with full visibility"
+    allow_filter_on_masked: true
+    allow_unknown_columns: true
+    policies:
+      PII_CARD: "RAW"
+      PII_GOV_ID: "RAW"
+      PII_CONTACT: "RAW"
+      PII_IDENTITY: "RAW"
+      FINANCIAL_CONFIDENTIAL: "RAW"
+      TEXT_EMBEDDED_PII: "RAW"
+      INTERNAL_REF: "RAW"
+      PUBLIC_NON_PII: "RAW"
+      UNKNOWN: "RAW"
+
+  Support:
+    description: "Customer support agent needing verification suffixes without raw secrets"
+    allow_filter_on_masked: false
+    allow_unknown_columns: false
+    policies:
+      PII_CARD: "PARTIAL"
+      PII_GOV_ID: "PARTIAL"
+      PII_CONTACT: "PARTIAL"
+      PII_IDENTITY: "RAW"
+      FINANCIAL_CONFIDENTIAL: "REDACT"
+      TEXT_EMBEDDED_PII: "SCRUB_TEXT"
+      INTERNAL_REF: "PARTIAL"
+      PUBLIC_NON_PII: "RAW"
+      UNKNOWN: "DENY"
+
+  Analyst:
+    description: "Business/risk analyst needing joinable pseudonyms and aggregates without PII"
+    allow_filter_on_masked: false
+    allow_unknown_columns: false
+    policies:
+      PII_CARD: "HASH"
+      PII_GOV_ID: "HASH"
+      PII_CONTACT: "HASH"
+      PII_IDENTITY: "HASH"
+      FINANCIAL_CONFIDENTIAL: "RAW"
+      TEXT_EMBEDDED_PII: "SCRUB_TEXT"
+      INTERNAL_REF: "HASH"
+      PUBLIC_NON_PII: "RAW"
+      UNKNOWN: "DENY"

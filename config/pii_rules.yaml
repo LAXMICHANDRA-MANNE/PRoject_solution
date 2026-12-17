@@ -1,0 +1,94 @@
+# Automated PII Discovery Ruleset for BFSI Schemas
+# Evaluated by src/scanner/detector.py against column names and non-null value samples.
+
+version: "1.0"
+
+sampling:
+  sample_size: 200
+  min_value_match_ratio: 0.40
+  free_text_min_length: 40
+  free_text_hit_threshold: 0.05
+
+tags:
+  PII_CARD:
+    description: "Payment card primary account numbers (PAN/Card Number)"
+    priority: 100
+    column_name_patterns:
+      - "(?i)^(card_no|card_num|card_number|cc_num|debit_card|credit_card)$"
+      - "(?i)(card_no|card_number)"
+    value_validators:
+      - luhn_card
+
+  PII_GOV_ID:
+    description: "Government-issued national/tax identifiers (PAN, Aadhaar, SSN)"
+    priority: 95
+    column_name_patterns:
+      - "(?i)^(pan|pan_no|pan_number|aadhaar|aadhaar_no|aadhar_no|ssn|tin)$"
+    value_validators:
+      - indian_pan
+      - indian_aadhaar
+      - us_ssn
+
+  PII_CONTACT:
+    description: "Direct contact channels and physical residential addresses"
+    priority: 85
+    column_name_patterns:
+      - "(?i)^(mob_no|mobile|alt_mob|phone|us_phone|email|emailid|mail)$"
+      - "(?i)^(addr|addr_line1|addr_line2|us_addr|address|pincode|us_zip)$"
+      - "(?i)(branch_phone|branch_email)"
+    value_validators:
+      - email_address
+      - indian_mobile
+      - us_phone
+
+  PII_IDENTITY:
+    description: "Personal names, parentage, dates of birth, and cardholder names"
+    priority: 80
+    column_name_patterns:
+      - "(?i)^(cust_nm|customer_name|name_on_card|nominee_nm|pita_nm|father_name|mother_name)$"
+      - "(?i)^(dob|dob_dt|birth_date|date_of_birth|gender)$"
+      - "(?i)^(employer_nm|occupation|residency_status)$"
+    value_validators: []
+
+  FINANCIAL_CONFIDENTIAL:
+    description: "Account balances, limits, income, credit scores, and loan amounts"
+    priority: 75
+    column_name_patterns:
+      - "(?i)^(curr_bal|bal_after|balance|od_limit_inr|credit_limit|outstanding_amt)$"
+      - "(?i)^(amount_inr|amt_requested_inr|declared_income_inr|sanctioned_amt_inr|credit_score|roi_pct|int_rate_pct)$"
+    value_validators: []
+
+  TEXT_EMBEDDED_PII:
+    description: "Unstructured free-text or JSON fields that may embed customer PII"
+    priority: 70
+    column_name_patterns:
+      - "(?i)^(ticket_text|notes|extra_info|narration|remarks|kyc_meta)$"
+    inline_scrubber_patterns:
+      - card_number
+      - indian_pan
+      - indian_aadhaar
+      - us_ssn
+      - email_address
+      - indian_mobile
+      - upi_id
+      - account_number_in_text
+
+  INTERNAL_REF:
+    description: "Bank-internal identifiers, account numbers, UPI counterparty handles, and references"
+    priority: 60
+    column_name_patterns:
+      - "(?i)^(customer_id|account_no|linked_acct|card_ref|txn_id|kyc_id|ticket_id|app_id)$"
+      - "(?i)^(ref_no|rrn|counterparty|verified_by|assigned_to)$"
+    value_validators:
+      - upi_id
+
+  PUBLIC_NON_PII:
+    description: "Non-sensitive operational attributes and branch reference metadata"
+    priority: 10
+    column_name_patterns:
+      - "(?i)^(branch_code|home_branch|ifsc|branch_nm|city|state|region|us_city|us_state|tin_country)$"
+      - "(?i)^(acct_type|acct_status|card_network|card_type|card_variant|card_status|dr_cr|channel|txn_status)$"
+      - "(?i)^(segment|risk_cat|preferred_lang|ovd_type|kyc_status|kyc_mode|fatca_flag|tax_form)$"
+      - "(?i)^(loan_type|emp_type|decision|category|priority|status|nominee_rel|tenure_mths)$"
+      - "(?i)^(opened_on|customer_since|last_login_ts|verified_on|next_review_dt|fatca_reported_on|open_dt|last_txn_dt|issued_on|txn_ts|created_ts|resolved_ts|applied_on|exp_mm|exp_yyyy)$"
+    value_validators: []
