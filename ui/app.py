@@ -2,7 +2,7 @@
 Interactive Streamlit Role-Switcher Dashboard for BFSI-01 Smart Data Masking System.
 
 Communicates with the FastAPI + JWT gateway (with PBKDF2 credential verification)
-or falls back gracefully to embedded local engine execution if the API server is offline.
+or runs directly against the embedded local engine when deployed standalone (e.g., Streamlit Cloud).
 """
 
 from __future__ import annotations
@@ -104,7 +104,7 @@ def _init_backend_services(backend: str) -> Tuple[Dict[str, Any] | None, str | N
 
 def _api_available(api_url: str) -> bool:
     try:
-        resp = requests.get(f"{api_url}/health", timeout=1.5)
+        resp = requests.get(f"{api_url}/health", timeout=1.0)
         return resp.status_code == 200
     except requests.RequestException:
         return False
@@ -198,38 +198,56 @@ def _run_locally(services: Dict[str, Any], username: str, role: str, sql: str, b
     }
 
 
-def main() -> None:
+def render_dashboard() -> None:
     st.set_page_config(
         page_title="Saffron Bank - Smart Data Masking (BFSI-01)",
         layout="wide",
     )
-    st.title("Smart Data Masking System for PII Protection (BFSI-01)")
+    st.title("Smart data masking system for PII protection (BFSI-01)")
     st.caption(
-        "Dynamic SQL AST Rewriting Proxy | Saffron Bank Ltd (129,260 rows) | "
+        "Dynamic SQL AST rewriting proxy | Saffron Bank Ltd (129,260 rows) | "
         "Structured columns masked in SQL; free-text regex scrubbing is best-effort."
     )
 
     demo_users = list_demo_users_sorted()
+    if not demo_users:
+        st.error(
+            "Demo user list (`users.csv`) could not be found. Verify bundled `data/users.csv`.",
+            title="Configuration missing",
+        )
+        return
+
     user_by_label = {f"{u.display_name} [{u.role}]": u for u in demo_users}
 
     with st.sidebar:
-        st.header("Demo Role Switcher")
-        selected_label = st.selectbox("Active User & Role", list(user_by_label.keys()))
+        st.header("Demo role switcher")
+        selected_label = st.selectbox(
+            "Active user and role",
+            list(user_by_label.keys()),
+            key="active_user_select",
+        )
         active_user = user_by_label[selected_label]
         demo_password = st.text_input(
-            "Credential Password",
+            "Credential password",
             value=settings.demo_user_password,
             type="password",
+            key="demo_password_input",
             help="Verified via PBKDF2-HMAC-SHA256 at /auth/login (controlled demo workspace).",
         )
         st.info(f"Username: `{active_user.username}`\n\nRole: **{active_user.role}**")
 
-        backend = st.selectbox("Target Database Backend", ["sqlite", "postgres", "mysql"], index=0)
-        api_url = st.text_input("FastAPI Gateway URL", value=settings.api_base_url)
+        backend = st.segmented_control(
+            "Target database backend",
+            options=["sqlite", "postgres", "mysql"],
+            default="sqlite",
+            required=True,
+            key="backend_selector",
+        )
+        api_url = st.text_input("FastAPI gateway URL", value=settings.api_base_url, key="api_url_input")
         use_api = _api_available(api_url)
-        st.write(f"Gateway Mode: **{'FastAPI + JWT' if use_api else 'Embedded Engine (Direct)'}**")
+        st.write(f"Gateway mode: **{'FastAPI + JWT' if use_api else 'Embedded engine (direct)'}**")
         st.caption(
-            "Note: Controlled demo mode issues JWTs from seeded demo credentials. "
+            "Controlled demo mode issues JWTs from seeded demo credentials. "
             "Production deployments must integrate enterprise SSO/IdP."
         )
 
@@ -239,9 +257,10 @@ def main() -> None:
             f"Backend `{backend}` is currently unreachable: {db_error}\n\n"
             "If running PostgreSQL or MySQL via Docker, start Docker Desktop and run "
             "`docker compose up -d` inside `Problem_statement_requirement/B1_Smart_Data_Masking_PII`, "
-            "or switch Target Database Backend back to `sqlite`."
+            "or switch Target database backend back to `sqlite`.",
+            title="Database connection unavailable",
         )
-        if st.button("Retry Backend Connection"):
+        if st.button("Retry backend connection", icon=":material/refresh:", key="retry_db_btn"):
             st.cache_resource.clear()
             st.rerun()
         return
@@ -249,14 +268,19 @@ def main() -> None:
     assert services is not None
 
     tab_query, tab_compare, tab_scan, tab_audit = st.tabs(
-        ["Query Console", "Side-by-Side Role Comparison", "PII Scanner & Overrides", "Audit & Integrity"]
+        ["Query console", "Side-by-side role comparison", "PII scanner & overrides", "Audit & integrity"]
     )
 
     with tab_query:
-        preset_name = st.selectbox("Preset Query", list(PRESET_QUERIES.keys()))
-        sql_input = st.text_area("SQL Query (Read-Only SELECT)", value=PRESET_QUERIES[preset_name], height=120)
+        preset_name = st.selectbox("Preset query", list(PRESET_QUERIES.keys()), key="preset_query_select")
+        sql_input = st.text_area(
+            "SQL query (read-only SELECT)",
+            value=PRESET_QUERIES[preset_name],
+            height=120,
+            key="sql_input_area",
+        )
 
-        if st.button("Execute Masked Query", type="primary"):
+        if st.button("Execute masked query", type="primary", icon=":material/play_arrow:", key="run_query_btn"):
             try:
                 if use_api:
                     res = _run_via_api(api_url, active_user.username, demo_password, sql_input, backend)
@@ -264,34 +288,45 @@ def main() -> None:
                     res = _run_locally(services, active_user.username, active_user.role, sql_input, backend)
 
                 m1, m2, m3, m4 = st.columns(4)
-                m1.metric("Active Role", res["role"])
-                m2.metric("Rows Returned", res["row_count"])
-                m3.metric("AST Rewrite Overhead", f"{res['metrics']['rewrite_ms']:.2f} ms")
-                m4.metric("Total Execution", f"{res['metrics']['total_ms']:.2f} ms")
+                m1.metric("Active role", res["role"], border=True)
+                m2.metric("Rows returned", res["row_count"], border=True)
+                m3.metric("AST rewrite overhead", f"{res['metrics']['rewrite_ms']:.2f} ms", border=True)
+                m4.metric("Total execution", f"{res['metrics']['total_ms']:.2f} ms", border=True)
 
-                with st.expander("Rewritten SQL Sent to Database", expanded=True):
+                with st.expander("Rewritten SQL sent to database", expanded=True):
                     st.code(res["rewritten_sql"], language="sql")
 
-                st.dataframe(pd.DataFrame(res["rows"]), use_container_width=True)
+                st.dataframe(
+                    pd.DataFrame(res["rows"]),
+                    alt=f"Masked query output for role {res['role']} ({res['row_count']} rows)",
+                )
 
                 if res["decisions"]:
-                    with st.expander("Column Masking Decisions"):
-                        st.dataframe(pd.DataFrame(res["decisions"]), use_container_width=True)
+                    with st.expander("Column masking decisions"):
+                        st.dataframe(
+                            pd.DataFrame(res["decisions"]),
+                            alt="Per-column sensitivity tags and resolved masking actions",
+                        )
             except MaskingEngineError as exc:
-                st.error(f"Query Blocked [{exc.code}]: {exc}")
+                st.error(f"Query blocked [{exc.code}]: {exc}", title="Policy violation")
             except Exception as exc:
-                st.error(f"Execution failed: {exc}")
+                st.error(f"Execution failed: {exc}", title="Query error")
 
     with tab_compare:
-        st.subheader("Compare Identical Query Across Admin, Support, and Analyst")
+        st.subheader("Compare identical query across Admin, Support, and Analyst")
         compare_preset = st.selectbox(
-            "Comparison Query",
+            "Comparison query",
             list(PRESET_QUERIES.keys())[:7],
             key="compare_preset",
         )
-        compare_sql = st.text_area("SQL to Compare", value=PRESET_QUERIES[compare_preset], height=100, key="cmp_sql")
+        compare_sql = st.text_area(
+            "SQL to compare",
+            value=PRESET_QUERIES[compare_preset],
+            height=100,
+            key="cmp_sql",
+        )
 
-        if st.button("Run 3-Role Comparison"):
+        if st.button("Run 3-role comparison", icon=":material/compare:", key="run_compare_btn"):
             role_users = {
                 "Admin": next(u for u in demo_users if u.role == "Admin"),
                 "Support": next(u for u in demo_users if u.role == "Support"),
@@ -307,57 +342,70 @@ def main() -> None:
                         else:
                             out = _run_locally(services, u.username, u.role, compare_sql, backend)
                         st.caption(f"Rewrite: {out['metrics']['rewrite_ms']:.2f} ms | Rows: {out['row_count']}")
-                        st.dataframe(pd.DataFrame(out["rows"]), use_container_width=True)
+                        st.dataframe(
+                            pd.DataFrame(out["rows"]),
+                            alt=f"Masked query output for {role_name} role",
+                        )
                     except MaskingEngineError as exc:
                         st.warning(f"Blocked [{exc.code}]: {exc}")
 
     with tab_scan:
-        st.subheader("Automated PII Classification Report")
-        if st.button("Re-run Live PII Scan"):
+        st.subheader("Automated PII classification report")
+        if st.button("Re-run live PII scan", icon=":material/radar:", key="rescan_btn"):
             st.cache_resource.clear()
             st.rerun()
 
         report_df = pd.DataFrame([f.to_dict() for f in services["report"].findings])
-        tag_filter = st.multiselect("Filter by Sensitivity Tag", sorted(report_df["tag"].unique()))
+        tag_filter = st.multiselect(
+            "Filter by sensitivity tag",
+            sorted(report_df["tag"].unique()),
+            key="scanner_tag_filter",
+        )
         filtered_df = report_df[report_df["tag"].isin(tag_filter)] if tag_filter else report_df
-        st.dataframe(filtered_df, use_container_width=True)
+        st.dataframe(
+            filtered_df,
+            alt="Automated PII scan classification findings across all bank tables",
+        )
 
         st.divider()
-        st.subheader("Manual Sensitivity Tag Override")
+        st.subheader("Manual sensitivity tag override")
         ov_col1, ov_col2, ov_col3 = st.columns(3)
         tables = sorted(report_df["table"].unique())
-        ov_table = ov_col1.selectbox("Table", tables)
+        ov_table = ov_col1.selectbox("Table", tables, key="ov_table")
         table_cols = sorted(report_df[report_df["table"] == ov_table]["column"].unique())
-        ov_column = ov_col2.selectbox("Column", table_cols)
+        ov_column = ov_col2.selectbox("Column", table_cols, key="ov_column")
         all_tags = sorted(services["policy_engine"].roles["Admin"]["policies"].keys())
-        ov_tag = ov_col3.selectbox("Assign Tag", all_tags)
+        ov_tag = ov_col3.selectbox("Assign tag", all_tags, key="ov_tag")
 
-        if st.button("Save Manual Override"):
+        if st.button("Save manual override", icon=":material/save:", key="save_override_btn"):
             services["policy_engine"].set_tag_override(ov_table, ov_column, ov_tag)
             st.success(f"Saved override: {ov_table}.{ov_column} -> {ov_tag}")
 
     with tab_audit:
-        st.subheader("Audit Trail (Isolated & Hash-Chained) & Source Integrity")
+        st.subheader("Audit trail (isolated & hash-chained) & source integrity")
         audit_logger: AuditLogger = services["audit_logger"]
         summary = audit_logger.get_summary()
 
         s1, s2, s3, s4, s5 = st.columns(5)
-        s1.metric("Total Events", summary["total_events"])
-        s2.metric("Allowed Queries", summary["allowed_count"])
-        s3.metric("Blocked Attacks", summary["blocked_count"])
-        s4.metric("Avg Latency", f"{summary['avg_allowed_ms']:.2f} ms")
-        s5.metric("Audit Hash Chain", "VALID" if summary["hash_chain_valid"] else "TAMPERED")
+        s1.metric("Total events", summary["total_events"], border=True)
+        s2.metric("Allowed queries", summary["allowed_count"], border=True)
+        s3.metric("Blocked attacks", summary["blocked_count"], border=True)
+        s4.metric("Avg latency", f"{summary['avg_allowed_ms']:.2f} ms", border=True)
+        s5.metric("Audit hash chain", "VALID" if summary["hash_chain_valid"] else "TAMPERED", border=True)
 
         events = audit_logger.get_recent_events(limit=50)
         if events:
-            st.dataframe(pd.DataFrame(events), use_container_width=True)
+            st.dataframe(
+                pd.DataFrame(events),
+                alt="Recent allowed and blocked SQL audit log events",
+            )
         else:
-            st.info("No queries logged yet. Execute a query in the Query Console to populate audit logs.")
+            st.info("No queries logged yet. Execute a query in the Query console to populate audit logs.")
 
-        if st.button("Verify Source DB Integrity Checksum"):
+        if st.button("Verify source DB integrity checksum", icon=":material/verified:", key="verify_checksum_btn"):
             snap = compute_database_snapshot(services["connector"])
             st.success(f"Zero mutations verified | Total rows: {snap.total_rows} | Digest: `{snap.overall_digest}`")
 
 
 if __name__ == "__main__":
-    main()
+    render_dashboard()

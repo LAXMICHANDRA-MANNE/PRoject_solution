@@ -8,6 +8,7 @@ Provides objective, reproducible proof for all five quantitative metrics defined
 - **`test_engine_security.py`**: Automated attack suite verifying `100%` blocking of DML/DDL, stacked queries, `SELECT *` bypass attempts, `WHERE`/`ORDER BY`/`LIKE`/arithmetic inference probes on restricted columns, and unknown-column `DENY` fallback.
 - **`test_cross_db_parity.py`**: Runs 20 representative banking queries across SQLite, PostgreSQL, and MySQL dialects (live DBs when available, plus dialect AST parity) and verifies identical masked outputs.
 - **`test_api.py`**: End-to-end FastAPI JWT role-isolation, audit logging, and pre/post bank DB checksum invariance (`0` mutations).
+- **`test_ui.py`**: Headless Streamlit `AppTest` verification ensuring `streamlit_app.py` renders, executes masked queries, and runs 3-role comparison without exceptions.
 
 ## How It Helps & Links to Other Folders
 - Tests modules in [`../src/`](../src/README.md) against policies in [`../config/`](../config/README.md).

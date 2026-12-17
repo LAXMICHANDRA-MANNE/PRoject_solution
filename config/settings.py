@@ -12,19 +12,25 @@ from typing import Tuple
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 WORKSPACE_ROOT = PROJECT_ROOT.parent
+BUNDLED_DATA_DIR = PROJECT_ROOT / "data"
+EXTERNAL_DATASET_ROOT = WORKSPACE_ROOT / "Problem_statement_requirement" / "B1_Smart_Data_Masking_PII"
 DATASET_ROOT = Path(
     os.getenv(
         "DATASET_ROOT",
-        str(WORKSPACE_ROOT / "Problem_statement_requirement" / "B1_Smart_Data_Masking_PII"),
+        str(EXTERNAL_DATASET_ROOT if EXTERNAL_DATASET_ROOT.exists() else BUNDLED_DATA_DIR),
     )
 )
 
-SQLITE_DB_PATH = Path(
-    os.getenv("SQLITE_DB_PATH", str(DATASET_ROOT / "sql" / "sqlite" / "saffron_bank.db"))
-)
-USERS_CSV_PATH = Path(
-    os.getenv("USERS_CSV_PATH", str(DATASET_ROOT / "data" / "users.csv"))
-)
+_default_sqlite = DATASET_ROOT / "sql" / "sqlite" / "saffron_bank.db"
+if not _default_sqlite.exists():
+    _default_sqlite = BUNDLED_DATA_DIR / "saffron_bank.db"
+
+_default_users = DATASET_ROOT / "data" / "users.csv"
+if not _default_users.exists():
+    _default_users = BUNDLED_DATA_DIR / "users.csv"
+
+SQLITE_DB_PATH = Path(os.getenv("SQLITE_DB_PATH", str(_default_sqlite)))
+USERS_CSV_PATH = Path(os.getenv("USERS_CSV_PATH", str(_default_users)))
 
 CONFIG_DIR = PROJECT_ROOT / "config"
 PII_RULES_PATH = Path(os.getenv("PII_RULES_PATH", str(CONFIG_DIR / "pii_rules.yaml")))

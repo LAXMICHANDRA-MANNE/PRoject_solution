@@ -1,0 +1,31 @@
+"""Streamlit UI verification tests using st.testing.v1.AppTest."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+from streamlit.testing.v1 import AppTest
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+
+def test_streamlit_app_renders_and_runs_query_across_roles() -> None:
+    at = AppTest.from_file(str(PROJECT_ROOT / "streamlit_app.py"), default_timeout=15).run()
+    assert not at.exception
+    assert not at.error
+
+    # Execute default preset query as Admin.
+    at.button(key="run_query_btn").click().run()
+    assert not at.exception
+    assert not at.error
+    assert len(at.dataframe) >= 1
+
+    # Switch to Support role and run 3-role comparison.
+    support_opt = next(o for o in at.selectbox(key="active_user_select").options if "[Support]" in o)
+    at.selectbox(key="active_user_select").select(support_opt).run()
+    at.button(key="run_compare_btn").click().run()
+    assert not at.exception
+    assert not at.error
