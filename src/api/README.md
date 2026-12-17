@@ -1,7 +1,7 @@
 # `src/api/` — FastAPI + JWT Gateway
 
 ## Aim & Role in Architecture
-Exposes the masking engine over a clean REST interface secured with JWT role claims (`Admin`, `Support`, `Analyst`). Ensures every client—whether the Streamlit dashboard, curl/Postman, or automated tests—passes through the exact same authentication, query validation, rewriting, and audit pipeline.
+Exposes the masking engine over a REST interface with JWT role claims (`Admin`, `Support`, `Analyst`). API-mode requests pass through authentication, query validation, rewriting, and audit logging. The Streamlit app also has a local demo fallback that bypasses the API authentication path; do not enable that fallback for a public production deployment.
 
 ## Files in This Folder
 - **`__init__.py`**: Package marker.

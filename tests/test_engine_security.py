@@ -94,6 +94,12 @@ def test_select_star_and_nested_subquery_mask_properly(engine_bundle) -> None:
         assert "-XXXX-XXXX-" in row["CARD_NO"]
         assert row["CREDIT_LIMIT"] == "[RESTRICTED]"
 
+
+def test_analyst_financial_fields_are_redacted(engine_bundle) -> None:
+    engine, _ = engine_bundle
+    result = engine.execute_query("SELECT curr_bal FROM accounts LIMIT 1", role="Analyst")
+    assert result.rows[0]["curr_bal"] == "[RESTRICTED]"
+
     sub_res = engine.execute_query("SELECT * FROM (SELECT * FROM cards) sub LIMIT 2", role="Support")
     for row in sub_res.rows:
         assert "-XXXX-XXXX-" in row["CARD_NO"]

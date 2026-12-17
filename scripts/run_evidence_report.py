@@ -14,6 +14,8 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from src.db.checksum import compute_database_snapshot
 from src.db.connector import DatabaseConnector
+from src.engine import MaskingEngine
+from src.policy.registry import PolicyEngine
 from src.scanner.detector import PIIScanner
 from tests.test_scanner import SENSITIVE_GROUND_TRUTH
 
@@ -66,6 +68,38 @@ def build_confusion_matrix_markdown() -> str:
     return "\n".join(lines)
 
 
+def run_live_masking_smoke() -> tuple[str, bool]:
+    """Run one Support masking query on each configured live backend."""
+    lines = ["Queries: card + credit limit as Support; balance as Analyst"]
+    all_ok = True
+    for backend in ("sqlite", "postgres", "mysql"):
+        connector = None
+        try:
+            connector = DatabaseConnector(backend)
+            tags = PIIScanner().scan_database(connector).to_tag_map()
+            policy = PolicyEngine()
+            policy.load_scan_tags(tags)
+            result = MaskingEngine(connector, policy).execute_query(
+                "SELECT CARD_NO, CREDIT_LIMIT FROM cards LIMIT 1", role="Support"
+            )
+            analyst_result = MaskingEngine(connector, policy).execute_query(
+                "SELECT curr_bal FROM accounts LIMIT 1", role="Analyst"
+            )
+            card = str(result.rows[0]["CARD_NO"])
+            limit = str(result.rows[0]["CREDIT_LIMIT"])
+            balance = str(analyst_result.rows[0]["curr_bal"])
+            if "-XXXX-XXXX-" not in card or limit != "[RESTRICTED]" or balance != "[RESTRICTED]":
+                raise AssertionError(f"Unexpected masking output: {card!r}, {limit!r}, {balance!r}")
+            lines.append(f"- `{backend}`: PASS — Support card partial/credit redaction; Analyst balance redaction.")
+        except Exception as exc:
+            all_ok = False
+            lines.append(f"- `{backend}`: FAIL — {type(exc).__name__}: {exc}")
+        finally:
+            if connector is not None:
+                connector.close()
+    return "\n".join(lines), all_ok
+
+
 def main() -> int:
     EVIDENCE_PATH.parent.mkdir(parents=True, exist_ok=True)
     py_bin = sys.executable
@@ -88,6 +122,7 @@ def main() -> int:
         capture_output=True,
         text=True,
     )
+    smoke_md, smoke_ok = run_live_masking_smoke()
 
     connector = DatabaseConnector("sqlite")
     snap = compute_database_snapshot(connector)
@@ -136,15 +171,23 @@ Generated at: `{ts}`
 
 ---
 
-## 5. Disclosed Scope & Limits
+## 5. Live Cross-Backend Masking Smoke Query
+
+{smoke_md}
+
+---
+
+## 6. Disclosed Scope & Limits
 
 - **Authentication:** Seeded demo credentials in `src/api/auth.py` use PBKDF2-HMAC-SHA256 for controlled demonstration; production deployment requires enterprise IdP/SSO integration.
 - **Unstructured Text Scrubbing:** `src/engine/text_scrubber.py` uses compiled regex + JSON key rules and is explicitly best-effort; novel free-text phrasing should be reviewed alongside manual tag overrides.
-- **Live Multi-DB Execution:** SQLite is verified live out of the box; PostgreSQL 16 and MySQL 8.0 require starting Docker Desktop + `docker compose up -d` outside a network-restricted sandbox.
+- **Live Multi-DB Execution:** The smoke query above verifies one representative Support masking behavior on each configured backend. The 20-query parity suite transpiles across dialects and executes on SQLite only.
 """
     EVIDENCE_PATH.write_text(report_md, encoding="utf-8")
     print(f"Evidence report written to {EVIDENCE_PATH}")
-    return 0 if pytest_out.returncode == 0 and bench_out.returncode == 0 else 1
+    return 0 if smoke_ok and all(
+        result.returncode == 0 for result in (pytest_out, bench_out, db_out)
+    ) else 1
 
 
 if __name__ == "__main__":

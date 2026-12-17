@@ -10,11 +10,11 @@ The system inspects target relational databases to automatically classify sensit
 
 Financial institutions expose sensitive customer attributes (PAN, Aadhaar, SSN, card numbers, balances, free-text support notes) when support staff and analysts query shared operational databases. Duplicating databases or hardcoding masking in every application creates drift and bypass risks.
 
-This prototype solves that with four core guarantees:
+This prototype addresses that with four capabilities. Its security checks are prototype controls, not a production security certification.
 
-1. **Zero Source Mutation:** Source tables remain untouched (verified via pre/post database checksums and read-only connections).
+1. **Read-Only Source Access:** Source connections are configured read-only; tests compare checksums around representative operations.
 2. **Automated PII Discovery:** Combines column metadata heuristics with non-null value sampling, regex matching, and domain validators (Luhn, PAN, Aadhaar, SSN) to reach `F1 >= 0.95`, including catching obfuscated columns such as `loan_applications.col_7` and `customers.pita_nm`.
-3. **Query-Time Dynamic Masking:** Uses `sqlglot` AST parsing and rewriting to enforce `Admin`, `Support`, and `Analyst` views directly in SQL across **SQLite**, **PostgreSQL**, and **MySQL**, with consistent `HMAC-SHA256` tokens for analytical joins and inline scrubbing for unstructured/JSON text columns.
+3. **Query-Time Dynamic Masking:** Uses `sqlglot` AST parsing and rewriting to apply `Admin`, `Support`, and `Analyst` policies across **SQLite**, **PostgreSQL**, and **MySQL**. Twenty representative queries are transpiled for all three dialects and executed on SQLite; a representative masked query was also run live on all three backends. Inline scrubbing for free text/JSON is best-effort.
 4. **Interactive Verification:** Provides a FastAPI + JWT gateway and a Streamlit role-switcher console where evaluators can toggle roles against the live 129,260-row Saffron Bank database and verify masking and audit logs in real time.
 
 ---
@@ -30,6 +30,7 @@ Every directory contains its own `README.md` detailing the purpose of each file 
 | [streamlit_app.py](streamlit_app.py) | Root Streamlit Community Cloud entrypoint delegating to `ui/app.py` |
 | [data/](data/README.md) | Bundled read-only Saffron Bank SQLite DB & demo users for standalone cloud deployment |
 | [docs/](docs/README.md) | Captured verification reports (`VERIFICATION_EVIDENCE.md`) and confusion matrix |
+| [docs/RENDER_DEPLOYMENT.md](docs/RENDER_DEPLOYMENT.md) | Recommended public Streamlit + private API Render layout and demo security limits |
 | [media/](media/README.md) | Rendered 1080p animated project explainer video |
 | [config/](config/README.md) | Externalized YAML policies (`masking_policy.yaml`, `pii_rules.yaml`) and multi-DB settings |
 | [src/](src/README.md) | Core engine modules (`db`, `scanner`, `policy`, `engine`, `audit`, `api`) |
@@ -41,7 +42,7 @@ Every directory contains its own `README.md` detailing the purpose of each file 
 
 ## External Dataset Reference
 
-All bank schemas and synthetic records live read-only outside this project directory at:
+The project can use the original problem pack outside this directory, and includes a bundled SQLite fallback for standalone deployment. `config/settings.py` prefers the external problem pack when present, then falls back to `data/`:
 
 - `../Problem_statement_requirement/B1_Smart_Data_Masking_PII/`
   - SQLite database: `sql/sqlite/saffron_bank.db` (9 tables, 129,260 rows)
@@ -50,15 +51,17 @@ All bank schemas and synthetic records live read-only outside this project direc
 
 ---
 
-## Target Benchmarks (From Round-1 Specification)
+## Prototype Verification Snapshot
 
-| Metric | Target | Verification Method |
+These are project validation checks, not official thresholds stated by the problem pack. Latest outputs are recorded in [`docs/VERIFICATION_EVIDENCE.md`](docs/VERIFICATION_EVIDENCE.md).
+
+| Area | Latest evidence | Scope |
 | :--- | :--- | :--- |
-| PII Detection Accuracy | `F1 >= 0.95` | Automated comparison against manually labeled Saffron Bank schema |
-| Source Data Integrity | `0` mutations | Database SHA-256 / row-count checksum before and after test suite |
-| Cross-DB Compatibility | `20 / 20` parity | Identical benchmark queries executed across SQLite, PostgreSQL, MySQL |
-| Security Hardening | `100%` blocked | Automated SQL injection and masked-column inference attack suite |
-| Proxy Latency Overhead | `< 50 ms` added | Query timing delta on the 100,000-row `transactions` table |
+| PII detection | F1 `1.00` | 45 labeled sensitive and 75 non-sensitive columns in the included synthetic database; not a guarantee on other data |
+| Test suite | `41 passed` | One Starlette deprecation warning; includes API, UI, scanner, masking, and query-safety cases |
+| Database support | `SQLite`, `PostgreSQL`, `MySQL` | Connectivity and schema checks plus representative live masking behavior on all three; 20-query suite executes on SQLite |
+| Query safety | Defined attack cases blocked | Tested cases only; no universal security guarantee |
+| Latency | `8.49 ms` max median added overhead | Local benchmark on 100,000 transaction rows; exact output in the evidence report |
 
 ---
 
@@ -86,4 +89,4 @@ From inside `smart_data_masking/`:
 .venv/bin/streamlit run ui/app.py
 ```
 
-*(Note: Demo credentials default to `SaffronDemo#2026` via `.env.example` and are verified via PBKDF2-HMAC-SHA256 for controlled evaluation; production deployments must replace seeded demo credentials with enterprise SSO/IdP. Live PostgreSQL/MySQL testing requires starting Docker Desktop and running `docker compose up -d` inside `../Problem_statement_requirement/B1_Smart_Data_Masking_PII`, then verifying with `.venv/bin/python scripts/verify_dbs.py --backends sqlite postgres mysql`.)*
+**Deployment note:** Demo credentials default to `SaffronDemo#2026` and are for controlled evaluation only. The role switcher and local-engine fallback are demonstration conveniences, not production authorization. Production deployments need enterprise identity, server-assigned roles, durable audit storage, managed secrets, and a security review. For a hosted evaluator deployment, set `REQUIRE_API=true` so the UI fails closed if the gateway is unavailable. See [Render deployment notes](docs/RENDER_DEPLOYMENT.md). For local PostgreSQL/MySQL verification, start the supplied Docker services and run `scripts/verify_dbs.py --backends sqlite postgres mysql`.

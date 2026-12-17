@@ -41,3 +41,11 @@ def test_streamlit_app_postgres_fallback_shows_dialect_preview_without_crash() -
     assert not at.exception
     assert not at.error
     assert len(at.dataframe) >= 1
+
+
+def test_streamlit_required_api_fails_closed_when_gateway_unavailable(monkeypatch) -> None:
+    monkeypatch.setenv("REQUIRE_API", "true")
+    monkeypatch.setenv("API_BASE_URL", "http://127.0.0.1:1")
+    at = AppTest.from_file(str(PROJECT_ROOT / "streamlit_app.py"), default_timeout=15).run()
+    assert not at.exception
+    assert any("authenticated API is required" in item.value for item in at.error)

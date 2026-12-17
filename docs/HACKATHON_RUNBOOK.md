@@ -6,9 +6,9 @@ Prepared from the supplied Dec 18–19 itinerary and the current verified projec
 
 - SQLite, PostgreSQL, and MySQL each expose the expected 9 tables and 129,260 rows.
 - The Support card masking query was executed live on all three backends.
-- Automated suite: 37 passed; one Starlette deprecation warning.
+- Automated suite: latest evidence report records 41 passed; one Starlette deprecation warning.
 - Scanner labeled-set result: 45 TP, 0 FP, 0 FN across 120 columns (F1 1.00 on this dataset).
-- Latest latency run: 7.72 ms maximum median added overhead against a 50 ms target.
+- Latest latency run: 8.49 ms maximum median added overhead against a 50 ms target.
 - The 20-query parity suite transpiles across all three dialects and executes on SQLite; do not describe that suite as 20 live queries on all three databases.
 
 ## Dec 18: Functional evaluation day
@@ -45,7 +45,7 @@ Prepared from the supplied Dec 18–19 itinerary and the current verified projec
 
 1. State the risk: shared database access can expose customer PII to users who need only limited visibility.
 2. Run the PII scan and show the hidden `loan_applications.col_7` detection.
-3. Run one customer/card/account query as Admin, Support, and Analyst; call out raw, partially masked/redacted, and pseudonymized values.
+3. Run one customer/card/account query as Admin, Support, and Analyst; call out raw, partially masked/redacted, and pseudonymized values (Analyst financial fields are redacted).
 4. Attempt a filter on a protected balance or PAN and show the policy block.
 5. Open the audit view and show the decision, then show the source database integrity check.
 

@@ -24,7 +24,7 @@ BENCHMARK_QUERIES = [
     ),
     (
         "transactions_full_scan_aggregate",
-        "SELECT channel, dr_cr, COUNT(*) AS tx_count, SUM(amount_inr) AS total_amt "
+        "SELECT channel, dr_cr, COUNT(*) AS tx_count "
         "FROM transactions GROUP BY channel, dr_cr",
     ),
 ]
@@ -48,14 +48,14 @@ def main() -> int:
 
         # Warmup
         connector.execute_query(sql)
-        engine.execute_query(sql, role="Analyst")
+        engine.execute_query(sql, role="Support")
 
         for _ in range(10):
             t0 = time.perf_counter()
             connector.execute_query(sql)
             raw_times.append((time.perf_counter() - t0) * 1000.0)
 
-            res = engine.execute_query(sql, role="Analyst")
+            res = engine.execute_query(sql, role="Support")
             proxy_times.append(res.total_ms)
             rewrite_only_times.append(res.rewrite_ms)
 

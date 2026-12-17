@@ -79,9 +79,9 @@ Data sensitivity tags are policy inputs, but tags alone do not make the project 
 |---|---|
 | Admin | Full values; allowed to filter on protected data in the demo policy. |
 | Support | Partial masks for identifiers, redaction for financial values, scrubbed free text. |
-| Analyst | Deterministic pseudonyms for identifiers, raw financial fields under current policy, scrubbed free text. |
+| Analyst | Deterministic pseudonyms for identifiers, redacted financial fields, scrubbed free text. |
 
-Explain the tradeoff honestly: deterministic hashes allow linking records for analysis, but are pseudonyms rather than encryption. Analysts can see financial fields because that is the current configured policy; it is a product choice to discuss, not an unavoidable security rule.
+Explain the tradeoff honestly: deterministic hashes allow linking records for analysis, but are pseudonyms rather than encryption. Financial fields are redacted for Analysts to match the problem statement's example; aggregate analytics should not expose protected raw amounts without a separately justified policy.
 
 ## Likely evaluator questions and answers
 
@@ -104,7 +104,7 @@ Explain the tradeoff honestly: deterministic hashes allow linking records for an
 “We verified connectivity and schema/data counts on all three, and ran a representative masked query live on each. The 20-query parity suite transpiles all three dialects but executes those 20 cases on SQLite; we do not claim that suite ran live on every backend.”
 
 **What did you measure?**  
-“The included labeled dataset gives scanner F1 1.00 across 120 columns (45 sensitive labels, 75 non-sensitive). The latency benchmark’s maximum median added overhead was 7.72 ms. These are prototype measurements on this synthetic dataset and local environment.”
+“The included labeled dataset gives scanner F1 1.00 across 120 columns (45 sensitive labels, 75 non-sensitive). The latest recorded latency benchmark’s maximum median added overhead is 8.49 ms. These are prototype measurements on this synthetic dataset and local environment.”
 
 **Is this production-ready?**  
 “No. It is a working prototype. Production needs enterprise identity integration, stronger operational key management, broader adversarial testing, monitoring, and formal security review.”
@@ -132,13 +132,13 @@ Expected result under the current policy:
 |---|---|---|
 | Admin | Full stored card value | Full stored amount |
 | Support | Partial value such as `4111-XXXX-XXXX-1924` | `[RESTRICTED]` |
-| Analyst | Deterministic `tok_...` pseudonym | Raw amount under current policy |
+| Analyst | Deterministic `tok_...` pseudonym | `[RESTRICTED]` under the evaluator-aligned policy |
 
 In the UI, compare the returned **Rows** and the **Decisions** for each role. The **Rewritten SQL** should show the generated masking expression for protected projections. Seeing different returned values from the same query under different roles is the direct masking demonstration.
 
 To show the underlying data was not overwritten, use the **Integrity** view and compare the source database checksum with the recorded baseline. Explain that masking changes the query result, while the database remains read-only.
 
-If the evaluator changes the query or backend, point out that exact output values may differ because it is a different record/backend. The policy behavior should remain: Admin raw, Support partial/redacted, Analyst hashed identifiers and raw financial fields as currently configured.
+If the evaluator changes the query or backend, point out that exact output values may differ because it is a different record/backend. The policy behavior should remain: Admin raw, Support partial/redacted, Analyst hashed identifiers and redacted financial fields.
 
 ## Surprise-check drill
 

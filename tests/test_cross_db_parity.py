@@ -36,7 +36,7 @@ TWENTY_PARITY_QUERIES: List[Tuple[str, str]] = [
     ("Support", "SELECT CARD_REF, CUSTOMER_ID, CARD_NO, CARD_NETWORK, CARD_STATUS FROM cards LIMIT 5"),
     ("Analyst", "SELECT CARD_REF, CUSTOMER_ID, CARD_NO, CARD_NETWORK, CARD_STATUS FROM cards LIMIT 5"),
     ("Support", "SELECT txn_id, account_no, amount_inr, dr_cr, channel, bal_after FROM transactions LIMIT 5"),
-    ("Analyst", "SELECT channel, dr_cr, COUNT(*) AS cnt, SUM(amount_inr) AS total FROM transactions GROUP BY channel, dr_cr"),
+    ("Analyst", "SELECT channel, dr_cr, COUNT(*) AS cnt FROM transactions GROUP BY channel, dr_cr"),
     ("Support", "SELECT ticket_id, customer_id, category, priority, ticket_text, notes FROM support_tickets LIMIT 5"),
     ("Analyst", "SELECT ticket_id, customer_id, category, status, ticket_text FROM support_tickets LIMIT 5"),
     ("Support", "SELECT app_id, customer_id, loan_type, col_7, decision FROM loan_applications LIMIT 5"),

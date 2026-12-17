@@ -4,7 +4,7 @@
 
 Masking sensitive data *after* pulling raw rows into application memory still exposes raw PII inside network buffers and application RAM, and fails completely if a downstream query filters or sorts on a restricted column. Conversely, maintaining separate masked database copies breaks freshness and doubles storage overhead.
 
-This system sits as a **stateless, policy-driven SQL proxy** between users (or BI/support tools) and the operational database:
+This prototype places a **policy-driven SQL proxy** between the demo UI and operational database. The query engine is organized as a pipeline; the FastAPI app keeps connector, scan, and policy state in memory:
 
 1. **Parse and validate** the incoming SQL into an Abstract Syntax Tree (AST) using `sqlglot`.
 2. **Resolve** every referenced table and column against the PII Tag Registry and RBAC Policy (`Deny by Default` for unknown columns).
@@ -18,11 +18,11 @@ This system sits as a **stateless, policy-driven SQL proxy** between users (or B
 
 ```
 User / Streamlit UI
-   │  (JWT: username, role) + SQL query
+   │  (controlled demo role selection; API mode uses JWT) + SQL query
    ▼
 FastAPI Gateway (src/api/)
    │
-   ├──► 1. Auth & Role Extraction (JWT)
+   ├──► 1. Demo Auth & Role Extraction (JWT in API mode)
    │
    ├──► 2. SQL Validator (src/engine/)
    │        - Single statement only
@@ -48,6 +48,8 @@ FastAPI Gateway (src/api/)
 ```
 
 ---
+
+**Deployment trust boundary:** The role selector and embedded local-engine fallback are evaluator-demo conveniences, not production authorization. A public deployment must assign roles from a server-verified identity and route every query through the authenticated API.
 
 ## 3. Dataset-Specific Engineering Challenges Addressed
 
@@ -78,7 +80,7 @@ Inspection of `B1_Smart_Data_Masking_PII/sql/sqlite/saffron_bank.db` surfaced fi
 | `PII_GOV_ID` | `kyc_records.pan_no`, `aadhaar_no`, `international_customers.ssn`, `loan_applications.col_7` | Raw | Partial (last 4 only) | `HMAC-SHA256` token |
 | `PII_CONTACT` | `customers.mob_no`, `alt_mob`, `emailid`, `us_phone`, `addr_line1`, `us_addr` | Raw | Partial (`XXXXXX1099`, `g***@webmail.example`) | `HMAC-SHA256` (email/phone) / Redacted (address) |
 | `PII_IDENTITY` | `customers.cust_nm`, `pita_nm`, `dob_dt`, `accounts.nominee_nm`, `cards.NAME_ON_CARD` | Raw | Raw / Partial (`DOB: YYYY-XX-XX`) | `HMAC-SHA256` / Age-band or Redacted |
-| `FINANCIAL_CONFIDENTIAL` | `accounts.curr_bal`, `od_limit_inr`, `transactions.bal_after`, `loan_applications.declared_income_inr`, `credit_score` | Raw | Redacted (`[RESTRICTED]`) | Raw or Bucketed / Masked per policy |
+| `FINANCIAL_CONFIDENTIAL` | `accounts.curr_bal`, `od_limit_inr`, `transactions.bal_after`, `loan_applications.declared_income_inr`, `credit_score` | Raw | Redacted (`[RESTRICTED]`) | Redacted (`[REDACTED]`) |
 | `TEXT_EMBEDDED_PII` | `support_tickets.ticket_text`, `notes`, `accounts.extra_info`, `kyc_records.kyc_meta`, `transactions.narration` | Raw | Inline regex masked | Inline regex hashed/redacted |
 | `INTERNAL_REF` | `customer_id`, `account_no`, `txn_id`, `branch_code`, `ifsc` | Raw | Raw / Partial account | `HMAC-SHA256` or Raw join key |
 | `PUBLIC_NON_PII` | `branches.city`, `region`, `accounts.acct_type`, `transactions.dr_cr` | Raw | Raw | Raw |

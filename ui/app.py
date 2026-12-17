@@ -338,10 +338,24 @@ def render_dashboard() -> None:
         )
 
         with st.expander("Gateway connection settings"):
-            api_url = st.text_input("FastAPI gateway URL", value=settings.api_base_url, key="api_url_input")
+            api_url = st.text_input(
+                "FastAPI gateway URL",
+                value=os.getenv("API_BASE_URL", settings.api_base_url),
+                key="api_url_input",
+            )
 
         db_url_override = _resolve_secret_db_url(backend)
         use_api = _api_available(api_url)
+
+    # A hosted deployment can require the authenticated API path and fail closed
+    # instead of silently switching to the UI's demo-only local role execution.
+    require_api = os.getenv("REQUIRE_API", "false").strip().lower() in {"1", "true", "yes"}
+    if require_api and not use_api:
+        st.error(
+            "The authenticated API is required but unavailable. Local demo execution is disabled.",
+            title="Secure gateway unavailable",
+        )
+        return
 
     services, fallback_notice, is_live_target = _init_backend_services(backend, db_url_override)
     if services is None:

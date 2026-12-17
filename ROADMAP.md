@@ -41,7 +41,7 @@ This roadmap structures development into discrete, testable checkpoints (`CP-0` 
 - [x] Implement `src/engine/rewriter.py` (AST projection replacement for `RAW`, `PARTIAL`, `HASH`, `REDACT`, `DENY` across `sqlite`, `postgres`, `mysql`)
 - [x] Implement `src/engine/text_scrubber.py` (inline regex masking for free-text & JSON fields)
 - [x] Write `tests/test_engine_security.py` and `tests/test_cross_db_parity.py`
-- **Exit Gate:** All SQLi/inference attacks blocked; 20 benchmark queries transpile cleanly across `sqlite`/`postgres`/`mysql` and execute cleanly on SQLite.
+- **Exit Gate:** The defined SQL mutation/inference cases are blocked; 20 benchmark queries transpile across `sqlite`/`postgres`/`mysql` and execute on SQLite.
 
 ---
 
@@ -69,7 +69,7 @@ This roadmap structures development into discrete, testable checkpoints (`CP-0` 
 
 ## Checkpoint 6: Benchmarking, Hardening & On-Site Readiness — `[DONE]`
 **Goal:** Validate quantitative targets from `BFSI_01.pdf` and prepare extension hooks for hackathon-day surprises.
-- [x] Run full `pytest` suite (`25 passed`, `F1 = 1.0000`, checksum integrity, 20-query dialect parity, security attack suite)
-- [x] Run `scripts/benchmark_latency.py` on 100,000-row `transactions` table (`7.53 ms` max overhead, `< 50 ms` target)
-- [ ] Optional live Docker execution check: start Docker Desktop, run `docker compose up -d` inside `B1_Smart_Data_Masking_PII`, and run `scripts/verify_dbs.py --backends sqlite postgres mysql`
-- **Exit Gate:** Core prototype verified and ready for Dec 18 mentor validation.
+- [x] Run full `pytest` suite (latest verified run: `41 passed`; see `docs/VERIFICATION_EVIDENCE.md`)
+- [x] Run `scripts/benchmark_latency.py` on 100,000-row `transactions` table (latest verified max median overhead: `8.49 ms`, below `< 50 ms` target)
+- [x] Verify live SQLite, PostgreSQL, and MySQL connectivity/schema/data counts and a representative masked card query on each backend. The 20-query suite itself transpiles across all dialects and executes on SQLite.
+- **Exit Gate:** Core prototype checks and evaluator documentation are current; see `docs/VERIFICATION_EVIDENCE.md` and `docs/HACKATHON_RUNBOOK.md`.
