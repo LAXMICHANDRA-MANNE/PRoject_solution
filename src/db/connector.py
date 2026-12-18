@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import importlib.util
 import sqlite3
 import time
 from dataclasses import dataclass
@@ -60,6 +61,17 @@ class DatabaseConnector:
         self._schema_cache: Optional[Dict[str, TableMetadata]] = None
 
     @staticmethod
+    def _normalize_postgres_url(db_url: str) -> str:
+        """Map bare postgres:// or postgresql:// schemes to an installed DBAPI driver."""
+        scheme, sep, rest = db_url.partition("://")
+        if not sep:
+            return db_url
+        if scheme.lower() in {"postgres", "postgresql"}:
+            driver = "psycopg2" if importlib.util.find_spec("psycopg2") is not None else "psycopg"
+            return f"postgresql+{driver}://{rest}"
+        return db_url
+
+    @staticmethod
     def _normalize_backend(backend: str) -> str:
         name = backend.strip().lower()
         if name == "postgresql":
@@ -108,7 +120,7 @@ class DatabaseConnector:
 
         if self.backend == "postgres":
             engine = create_engine(
-                self.db_url,
+                self._normalize_postgres_url(self.db_url),
                 pool_pre_ping=True,
                 pool_size=5,
                 max_overflow=5,

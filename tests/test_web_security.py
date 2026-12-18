@@ -19,6 +19,7 @@ from src.api.app import create_app
 from src.api.user_store import UserStore
 from src.audit.logger import AuditLogger
 from src.db.connections_registry import CompanyConnectionRegistry
+from src.db.connector import DatabaseConnector
 from src.policy.registry import PolicyEngine
 
 
@@ -235,6 +236,14 @@ def test_input_validation_bounds_and_dsn_checks(tmp_path: Path) -> None:
             },
         )
         assert bad_dsn_at.status_code == 400
+
+        # Bare postgres:// and postgresql:// URLs map cleanly to the installed driver
+        assert DatabaseConnector._normalize_postgres_url(
+            "postgresql://user:pw@db.example.com:5432/app"
+        ).startswith("postgresql+psycopg2://")
+        assert DatabaseConnector._normalize_postgres_url(
+            "postgres://user:pw@db.example.com:5432/app"
+        ).startswith("postgresql+psycopg2://")
 
 
 def test_jwt_hardening_revocation_and_login_rate_limiting(tmp_path: Path) -> None:
