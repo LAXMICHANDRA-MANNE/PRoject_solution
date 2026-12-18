@@ -225,6 +225,17 @@ def test_input_validation_bounds_and_dsn_checks(tmp_path: Path) -> None:
         )
         assert bad_dsn_host.status_code == 400
 
+        bad_dsn_at = client.post(
+            "/admin/connections",
+            headers=headers,
+            json={
+                "name": "Unencoded At",
+                "backend": "postgres",
+                "dsn": "postgresql+psycopg2://user:p@ss@db.example.com:5432/app",
+            },
+        )
+        assert bad_dsn_at.status_code == 400
+
 
 def test_jwt_hardening_revocation_and_login_rate_limiting(tmp_path: Path) -> None:
     app = _isolated_app(tmp_path)

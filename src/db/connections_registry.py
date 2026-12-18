@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 import uuid
 from dataclasses import asdict, dataclass
@@ -53,6 +54,10 @@ def _validate_dsn_safety(backend: str, dsn: str) -> None:
         )
     if backend in {"postgres", "mysql"} and not parsed.hostname:
         raise ValueError(f"DSN for '{backend}' must include a target hostname.")
+    if backend in {"postgres", "mysql"} and parsed.netloc.count("@") > 1:
+        raise ValueError(
+            "DSN credentials contain an unencoded '@'; replace '@' in the password with '%40'."
+        )
     app_env = os.getenv("APP_ENV", "development").strip().lower()
     if app_env == "production" and backend == "sqlite":
         raise ValueError("Arbitrary SQLite file DSNs are disallowed in production mode.")
@@ -197,7 +202,9 @@ class CompanyConnectionRegistry:
             status_val = "CONNECTED_RO"
             tbl_cnt = len(schema)
         except Exception as exc:
-            status_val = f"ERROR: {str(exc)[:120]}"
+            raw_err = " ".join(str(exc).split())
+            safe_err = re.sub(r"://([^:@/\s]+):([^@/\s]+)@", r"://\1:***@", raw_err)
+            status_val = f"ERROR: {safe_err[:350]}"
             tbl_cnt = 0
         finally:
             if connector is not None:
