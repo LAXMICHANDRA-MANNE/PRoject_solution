@@ -145,6 +145,8 @@ If the evaluator changes the query or backend, point out that exact output value
 
 ## Surprise-check drill
 
+For full copy-ready SQL statements and short explanations, use [Live SQL Security Cases](LIVE_SQL_SECURITY_CASES.md).
+
 | Try | Expected behavior to demonstrate |
 |---|---|
 | `SELECT * FROM cards LIMIT 3` as Support | Wildcard expands; card number is partial and credit limit is redacted. |

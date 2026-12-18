@@ -1,7 +1,7 @@
 # `config/` — Externalized Rules, RBAC Policies & Environment Settings
 
 ## Aim & Role in Architecture
-Keeps detection patterns, role-based masking policies, and database connection parameters out of Python source code. This satisfies modular engineering guidelines and allows new roles, sensitivity tags, or masking rules introduced during mentor validation or hackathon day to be activated by editing YAML without modifying engine logic.
+Keeps detection patterns, role-based masking policies, and database connection parameters out of Python source code. This satisfies modular engineering guidelines and allows new roles, sensitivity tags, or masking rules  activated by editing YAML without modifying engine logic.
 
 ## Files in This Folder
 - **`pii_rules.yaml`**: Declarative rulebook defining sensitivity tags (`PII_CARD`, `PII_GOV_ID`, `PII_CONTACT`, `PII_IDENTITY`, `FINANCIAL_CONFIDENTIAL`, `TEXT_EMBEDDED_PII`, `INTERNAL_REF`, `PUBLIC_NON_PII`), column-name regex hints (including abbreviations and Hinglish names like `pita_nm`), and data-value validation rules (Luhn check, PAN, Aadhaar, SSN, IFSC, UPI, mobile, email).

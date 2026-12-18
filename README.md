@@ -26,10 +26,11 @@ Every directory contains its own `README.md` detailing the purpose of each file 
 | Path | Responsibility |
 | :--- | :--- |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | End-to-end architecture, AST rewriting pipeline, threat model, and latency design |
+| [docs/PROJECT_DOCUMENTATION.md](docs/PROJECT_DOCUMENTATION.md) | Complete reference for architecture, stack, setup, API, modules, functions, tests, and limitations |
 | [ROADMAP.md](ROADMAP.md) | Resumable implementation checkpoints (`CP-0` to `CP-6`) and validation gates |
 | [streamlit_app.py](streamlit_app.py) | Root Streamlit Community Cloud entrypoint delegating to `ui/app.py` |
 | [data/](data/README.md) | Bundled read-only Saffron Bank SQLite DB & demo users for standalone cloud deployment |
-| [docs/](docs/README.md) | Captured verification reports (`VERIFICATION_EVIDENCE.md`) and confusion matrix |
+| [docs/](docs/README.md) | Evaluator guides, live SQL security cases, deployment notes, and verification evidence |
 | [docs/RENDER_DEPLOYMENT.md](docs/RENDER_DEPLOYMENT.md) | Recommended public Streamlit + private API Render layout and demo security limits |
 | [media/](media/README.md) | Rendered 1080p animated project explainer video |
 | [config/](config/README.md) | Externalized YAML policies (`masking_policy.yaml`, `pii_rules.yaml`) and multi-DB settings |

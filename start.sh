@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -u
 
-PROJECT_DIR="/Users/chandanmanne/Desktop/INFOSYS_PRO/smart_data_masking"
-DATA_PACK_DIR="/Users/chandanmanne/Desktop/INFOSYS_PRO/Problem_statement_requirement/B1_Smart_Data_Masking_PII"
+PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DATA_PACK_DIR="${PROJECT_DIR}/../Problem_statement_requirement/B1_Smart_Data_Masking_PII"
 
 echo "=== Smart Data Masking System (BFSI-01) Launcher ==="
 
@@ -65,5 +65,5 @@ for i in $(seq 1 20); do
 done
 
 # 4. Launch Streamlit dashboard in foreground
-echo "[4/4] Launching Streamlit Role-Switcher Dashboard on http://127.0.0.1:8501 ..."
+echo "[4/4] Launching Streamlit evaluator site on http://127.0.0.1:8501 ..."
 .venv/bin/streamlit run ui/app.py --server.address 127.0.0.1 --server.port 8501
