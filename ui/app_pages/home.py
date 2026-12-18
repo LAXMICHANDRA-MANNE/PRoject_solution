@@ -6,7 +6,12 @@ import pandas as pd
 import streamlit as st
 
 from ui.components.roadmap import SQL_PIPELINE_STAGES, render_moving_light_roadmap
-from ui.shared import fetch_scan_report, fetch_ticket_evaluation_ui, get_current_authenticated_user
+from ui.shared import (
+    fetch_audit_data,
+    fetch_scan_report,
+    fetch_ticket_evaluation_ui,
+    get_current_authenticated_user,
+)
 
 user = get_current_authenticated_user()
 if user is None:
@@ -16,6 +21,19 @@ backend = st.session_state.get("selected_backend", "sqlite")
 scan_report = fetch_scan_report()
 findings = scan_report.get("findings", [])
 pii_count = sum(1 for f in findings if f.get("tag") != "PUBLIC_NON_PII")
+
+audit_snapshot = fetch_audit_data(limit=50)
+audit_summary = audit_snapshot.get("summary", {})
+audit_events = audit_snapshot.get("events", [])
+live_latencies = sorted(
+    float(e["latency_ms"])
+    for e in audit_events
+    if e.get("status") == "ALLOWED" and float(e.get("latency_ms") or 0.0) > 0.0
+)
+if live_latencies:
+    median_ms_txt = f"{live_latencies[len(live_latencies) // 2]:.2f} ms"
+else:
+    median_ms_txt = "No queries yet"
 
 try:
     ticket_eval = fetch_ticket_evaluation_ui(include_confusion_matrix=False)
@@ -29,9 +47,9 @@ st.caption(
 
 with st.grid(4):
     st.metric("Protected PII columns", f"{pii_count} / {len(findings)}", border=True, height="stretch")
+    st.metric("Live audited events", str(audit_summary.get("total_events", 0)), border=True, height="stretch")
+    st.metric("Live median proxy latency", median_ms_txt, border=True, height="stretch")
     st.metric("Ticket model accuracy", ticket_acc_txt, border=True, height="stretch")
-    st.metric("Median proxy latency", "7.82 ms", border=True, height="stretch")
-    st.metric("Source DB mutations", "0", border=True, height="stretch")
 
 st.subheader("Application pipeline")
 st.caption("Tracks how queries and tickets flow through discovery, validation, masking, and audit.")

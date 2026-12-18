@@ -153,3 +153,14 @@ def test_admin_hierarchy_provisioning_revocation_and_company_db_jobs(tmp_path: P
         assert stats_resp.status_code == 200
         assert stats_resp.json()["hash_chain_valid"] is True
         assert stats_resp.json()["total_events"] >= 3
+        assert stats_resp.json()["login_success_count"] >= 2
+        assert "ml_telemetry" in stats_resp.json()
+
+        # Detailed health endpoint enforces Admin/Analyst RBAC and checks live subsystems
+        sup_health = client.get("/health/detailed", headers={"Authorization": f"Bearer {sup_tok}"})
+        assert sup_health.status_code in (401, 403)
+        adm_health = client.get("/health/detailed", headers={"Authorization": f"Bearer {adm_tok}"})
+        assert adm_health.status_code == 200
+        assert adm_health.json()["status"] == "HEALTHY"
+        assert adm_health.json()["database"]["ok"] is True
+        assert adm_health.json()["scale_guardrails"]["max_rows_cap"] == 1000

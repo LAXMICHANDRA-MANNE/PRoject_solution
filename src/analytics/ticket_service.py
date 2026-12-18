@@ -468,7 +468,7 @@ class TicketAnalyticsService:
             "SELECT ticket_id, created_ts, channel, category, priority, status, resolved_ts "
             f"FROM support_tickets{where_sql} ORDER BY created_ts DESC LIMIT {int(max_rows)}"
         )
-        res = engine.execute_query(sql=sql, role=role)
+        res = engine.execute_query(sql=sql, role=role, max_rows=int(max_rows))
 
         channel_f = channel.strip().casefold() if channel and channel.strip() else None
         priority_f = priority.strip().casefold() if priority and priority.strip() else None
@@ -654,7 +654,7 @@ class TicketAnalyticsService:
         )
 
         engine = MaskingEngine(connector=connector, policy_engine=policy_engine)
-        res = engine.execute_query(sql=sql, role=role)
+        res = engine.execute_query(sql=sql, role=role, max_rows=fetch_limit)
 
         status_f = status.strip().casefold() if status and status.strip() else None
         category_f = category.strip().casefold() if category and category.strip() else None

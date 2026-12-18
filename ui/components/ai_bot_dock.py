@@ -1,6 +1,8 @@
-"""Right-bottom floating Read-Only AI Summarizer & Automator dock."""
+"""Right-bottom floating Phase 2 AI Agent: App Guider, SQL Writer, Cleaner Dashboard & Summarizer."""
 
 from __future__ import annotations
+
+import uuid
 
 import streamlit as st
 
@@ -9,7 +11,7 @@ from ui.shared import resolve_secret_value, run_ai_bot_query
 
 
 def render_ai_bot_dock(role: str) -> None:
-    """Render the right-bottom anchored AI Summarizer & Automator popover."""
+    """Render the right-bottom anchored multi-mode AI Agent popover."""
     st.html(
         """
         <style>
@@ -21,7 +23,7 @@ def render_ai_bot_dock(role: str) -> None:
             width: auto !important;
         }
         .st-key-ai_bot_dock button {
-            box-shadow: 0 8px 24px rgba(15, 23, 42, 0.22);
+            box-shadow: 0 8px 24px rgba(37, 99, 235, 0.25);
             border-radius: 999px !important;
             font-weight: 600 !important;
         }
@@ -33,14 +35,29 @@ def render_ai_bot_dock(role: str) -> None:
         st.session_state["ai_chat_history"] = []
 
     with st.popover(
-        "AI Summarizer",
+        "AI Agent",
         icon=":material/smart_toy:",
         key="ai_bot_dock",
-        help="Read-only guardrailed AI assistant bound to your authenticated RBAC role.",
+        help="Read-only App Guider, SQL Writer, Cleaner Dashboard & Summarizer bound to your RBAC role.",
     ):
-        st.markdown("**Read-only AI Summarizer & Automator**")
+        st.markdown("**BFSI Read-Only AI Agent**")
         st.caption(
-            f"Scoped to role **{role}** · Zero DDL/DML/view access · Prompt-injection guarded"
+            f"Scoped to **{role}** · App Guider · SQL Writer · Cleaner Dashboard · Summarizer"
+        )
+
+        agent_mode = st.segmented_control(
+            "Agent mode",
+            options=["auto", "app_guider", "sql_writer", "cleaner_dashboard", "summarizer"],
+            default="auto",
+            required=True,
+            format_func=lambda m: {
+                "auto": "Auto",
+                "app_guider": "App guider",
+                "sql_writer": "SQL writer",
+                "cleaner_dashboard": "Cleaner",
+                "summarizer": "Summarizer",
+            }[m],
+            key="ai_agent_mode",
         )
 
         has_gem = bool(resolve_secret_value("GEMINI_API_KEY") or st.session_state.get("session_gemini_key"))
@@ -55,15 +72,10 @@ def render_ai_bot_dock(role: str) -> None:
             key="ai_provider_select",
         )
         if not (has_gem or has_oai):
-            st.warning(
-                "External LLM key required (`GEMINI_API_KEY` or `OPENAI_API_KEY`). "
-                "Enter a session key below or set it in `.env` / Streamlit Secrets.",
-                title="External LLM not configured",
-            )
             key_input = c2.text_input(
-                "Session API key",
+                "Optional LLM API key",
                 type="password",
-                placeholder="Paste Gemini or OpenAI key",
+                placeholder="Optional Gemini/OpenAI key for narrative summaries",
                 key="ai_session_api_key",
             )
             if key_input.strip():
@@ -72,37 +84,58 @@ def render_ai_bot_dock(role: str) -> None:
                 else:
                     st.session_state["session_openai_key"] = key_input.strip()
 
-        q_cols = st.columns(3)
+        q_cols = st.columns(4)
         quick_prompt = None
-        if q_cols[0].button("Summarize query", key="ai_quick_sum", width="stretch"):
-            quick_prompt = "Summarize the current masked query results and highlight key BFSI insights."
-        if q_cols[1].button("PII risk brief", key="ai_quick_pii", width="stretch"):
-            quick_prompt = "Summarize high-risk PII columns and masking posture across tables."
-        if q_cols[2].button("Loan rejections", key="ai_quick_loans", width="stretch"):
-            quick_prompt = "Summarize recent rejected loan applications without exposing PII."
+        if q_cols[0].button("Guide me", key="ai_quick_guide", width="stretch"):
+            quick_prompt = "Explain each component on this website and where I should go."
+        if q_cols[1].button("Write SQL", key="ai_quick_sql", width="stretch"):
+            quick_prompt = "Write query for rejected loan applications"
+        if q_cols[2].button("Clean stats", key="ai_quick_clean", width="stretch"):
+            quick_prompt = "Clean dashboard metrics and check live telemetry anomalies."
+        if q_cols[3].button("Summarize", key="ai_quick_sum", width="stretch"):
+            quick_prompt = "Summarize current masked query results."
 
+        nav_pages = st.session_state.get("nav_pages", {})
         for item in st.session_state["ai_chat_history"][-6:]:
+            item_id = item.get("id", "msg")
             with st.chat_message(item["speaker"]):
                 st.write(item["content"])
+                if item.get("suggested_sql"):
+                    if st.button(
+                        "Load SQL into Query console",
+                        icon=":material/terminal:",
+                        key=f"ai_load_sql_{item_id}",
+                    ):
+                        st.session_state["pending_agent_sql"] = item["suggested_sql"]
+                        if "query_console" in nav_pages:
+                            st.switch_page(nav_pages["query_console"])
+                if item.get("suggested_page_key") and item["suggested_page_key"] in nav_pages:
+                    if st.button(
+                        f"Open {item.get('suggested_page_label', 'page')}",
+                        icon=":material/arrow_forward:",
+                        key=f"ai_nav_{item_id}",
+                    ):
+                        st.switch_page(nav_pages[item["suggested_page_key"]])
                 if item.get("steps"):
-                    with st.expander("Guardrail & execution steps"):
+                    with st.expander("Guardrail & agent steps"):
                         for step in item["steps"]:
                             st.caption(step)
 
         prompt_text = st.chat_input(
-            placeholder="Ask read-only AI Summarizer (no raw PII bypass)...",
+            placeholder="Ask AI Guider, request SQL, or clean dashboard telemetry...",
             key="ai_bot_chat_input",
         )
         active_prompt = quick_prompt or prompt_text
 
         if active_prompt:
             st.session_state["ai_chat_history"].append(
-                {"speaker": "user", "content": active_prompt}
+                {"id": uuid.uuid4().hex[:8], "speaker": "user", "content": active_prompt}
             )
             try:
-                with st.status(":shimmer[Running guardrails & masked query]", type="step") as status:
+                with st.status(":shimmer[Running AI Agent & guardrails]", type="step") as status:
                     res = run_ai_bot_query(
                         prompt=active_prompt,
+                        mode=agent_mode,
                         provider=provider,
                         gemini_key=st.session_state.get("session_gemini_key"),
                         openai_key=st.session_state.get("session_openai_key"),
@@ -110,18 +143,22 @@ def render_ai_bot_dock(role: str) -> None:
                     for step in res.get("steps", []):
                         st.write(step)
                     status.update(
-                        label=f"Answered via {res['provider']}/{res['model']} in {res['latency_ms']:.0f} ms",
+                        label=f"{res.get('agent_mode', 'agent')} · {res['provider']}/{res['model']} ({res['latency_ms']:.0f} ms)",
                         state="complete",
                     )
                 st.session_state["ai_chat_history"].append(
                     {
+                        "id": uuid.uuid4().hex[:8],
                         "speaker": "assistant",
                         "content": res["summary"],
                         "steps": res.get("steps", []),
+                        "suggested_sql": res.get("suggested_sql"),
+                        "suggested_page_key": res.get("suggested_page_key"),
+                        "suggested_page_label": res.get("suggested_page_label"),
                     }
                 )
                 st.rerun()
             except MaskingEngineError as exc:
                 st.error(f"Guardrail blocked [{exc.code}]: {exc}", title="AI Security Guardrail")
             except Exception as exc:
-                st.error(f"AI Bot error: {exc}", title="AI Configuration / Runtime")
+                st.error(f"AI Agent error: {exc}", title="AI Configuration / Runtime")

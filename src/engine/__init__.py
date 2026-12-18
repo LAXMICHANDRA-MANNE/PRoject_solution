@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
+
+import sqlglot
+from sqlglot import exp
 
 from src.db.connector import DatabaseConnector
 from src.engine.exceptions import MaskingEngineError, PolicyViolationError, QueryValidationError
@@ -32,6 +35,8 @@ class QueryExecutionResult:
     rewrite_ms: float = 0.0
     db_ms: float = 0.0
     total_ms: float = 0.0
+    truncated: bool = False
+    applied_limit: Optional[int] = None
 
 
 class MaskingEngine:
@@ -81,23 +86,58 @@ class MaskingEngine:
         ast_rewrite_ms = (time.perf_counter() - t_rew) * 1000.0
         return rewrite_res, validate_ms, guard_ms, ast_rewrite_ms
 
-    def execute_query(self, sql: str, role: str) -> QueryExecutionResult:
-        """Validate, rewrite, execute read-only, and scrub unstructured PII fields."""
+    @staticmethod
+    def _cap_outer_limit(sql: str, dialect: str, max_rows: Optional[int]) -> tuple[str, Optional[int]]:
+        """Inject or tighten an outer SELECT LIMIT so huge tables never trigger OOM scans."""
+        if max_rows is None or max_rows <= 0:
+            return sql, None
+        try:
+            ast = sqlglot.parse_one(sql, read=dialect)
+        except Exception:
+            return sql, None
+        if isinstance(ast, exp.Select):
+            existing = ast.args.get("limit")
+            existing_val: Optional[int] = None
+            if existing and isinstance(existing.expression, exp.Literal) and existing.expression.is_int:
+                existing_val = int(existing.expression.this)
+            if existing_val is None or existing_val > max_rows:
+                ast.set("limit", exp.Limit(expression=exp.Literal.number(int(max_rows))))
+                return ast.sql(dialect=dialect), int(max_rows)
+            return sql, existing_val
+        return sql, None
+
+    def execute_query(
+        self,
+        sql: str,
+        role: str,
+        max_rows: Optional[int] = 1000,
+    ) -> QueryExecutionResult:
+        """Validate, rewrite, execute read-only with row-cap protection, and scrub PII."""
         t0 = time.perf_counter()
         rewrite_res, validate_ms, guard_ms, ast_rewrite_ms = self._prepare_with_timings(
             sql=sql, role=role
         )
+        capped_sql, applied_limit = self._cap_outer_limit(
+            rewrite_res.rewritten_sql, self.connector.sqlglot_dialect, max_rows
+        )
         rewrite_ms = (time.perf_counter() - t0) * 1000.0
 
-        columns, rows, db_ms = self.connector.execute_query(rewrite_res.rewritten_sql)
+        columns, rows, db_ms = self.connector.execute_query(
+            capped_sql,
+            max_rows=max_rows,
+        )
         rows = scrub_result_rows(rows, rewrite_res.scrub_columns, role=role)
         total_ms = (time.perf_counter() - t0) * 1000.0
+        truncated = bool(
+            getattr(self.connector, "last_query_truncated", False)
+            or (max_rows is not None and len(rows) >= max_rows and applied_limit == max_rows)
+        )
 
         return QueryExecutionResult(
             role=role,
             backend=self.connector.backend,
             original_sql=sql,
-            rewritten_sql=rewrite_res.rewritten_sql,
+            rewritten_sql=capped_sql,
             columns=columns,
             rows=rows,
             row_count=len(rows),
@@ -107,6 +147,8 @@ class MaskingEngine:
             rewrite_ms=round(rewrite_ms if rewrite_ms > 0 else ast_rewrite_ms, 3),
             db_ms=round(db_ms, 3),
             total_ms=round(total_ms, 3),
+            truncated=truncated,
+            applied_limit=applied_limit,
         )
 
 

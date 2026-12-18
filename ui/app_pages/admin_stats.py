@@ -10,6 +10,7 @@ from ui.shared import (
     api_request,
     fetch_admin_statistics,
     fetch_audit_data,
+    fetch_detailed_health_ui,
     get_current_authenticated_user,
     init_backend_services,
     resolve_secret_db_url,
@@ -41,6 +42,7 @@ def render_live_stats_section() -> None:
         st.metric("p50 / p95 latency", f"{stats['p50_latency_ms']:.1f} / {stats['p95_latency_ms']:.1f} ms", border=True)
         st.metric("Under 50ms SLA", f"{stats['under_50ms_pct']:.1f}%", border=True)
         st.metric("Active employees", f"{stats['active_users']} / {stats['total_users']}", border=True)
+        st.metric("Logins (ok / fail)", f"{stats.get('login_success_count', 0)} / {stats.get('login_failed_count', 0)}", border=True)
         st.metric("Hash chain", "VALID" if stats["hash_chain_valid"] else "TAMPERED", border=True)
 
     c1, c2 = st.columns(2)
@@ -136,6 +138,36 @@ def render_live_stats_section() -> None:
                     alt="Distribution of audited platform usage by event category",
                 )
 
+    c5, c6 = st.columns(2)
+    with c5:
+        with st.container(border=True):
+            st.markdown("**Live user login & query leaderboard (real events)**")
+            user_df = pd.DataFrame(stats.get("by_user", []))
+            if user_df.empty:
+                st.info("Sign-ins and executed queries will appear here automatically.")
+            else:
+                st.dataframe(
+                    user_df,
+                    height=240,
+                    hide_index=True,
+                    alt="Real login counts, query volume, blocks, and average latency per user",
+                )
+    with c6:
+        with st.container(border=True):
+            ml_tel = stats.get("ml_telemetry", {})
+            st.markdown("**ML security & anomaly detection**")
+            st.caption(ml_tel.get("status", "Monitoring real audit stream"))
+            anom_df = pd.DataFrame(ml_tel.get("anomalies", []))
+            if anom_df.empty:
+                st.success("No anomalous behavior flagged across recent real sessions.", icon=":material/verified_user:")
+            else:
+                st.dataframe(
+                    anom_df[["ts_utc", "username", "role", "status", "latency_ms", "anomaly_score", "summary"]],
+                    height=210,
+                    hide_index=True,
+                    alt="IsolationForest ML-flagged anomalous audit events from real traffic",
+                )
+
 
 render_live_stats_section()
 
@@ -203,3 +235,37 @@ if st.button("Verify source DB integrity checksum", icon=":material/verified:", 
     st.success(
         f"Zero mutations verified | Total rows: {snap['total_rows']} | Digest: `{snap['overall_digest']}`"
     )
+
+st.divider()
+st.subheader("Live system health checks")
+health = fetch_detailed_health_ui()
+h_db = health.get("database", {})
+h_chain = health.get("audit_integrity", {})
+h_ml = health.get("ticket_ml", {})
+h_conns = health.get("company_connections", {})
+h_scale = health.get("scale_guardrails", {})
+
+with st.container(horizontal=True):
+    st.metric("Overall status", health.get("status", "UNKNOWN"), border=True)
+    st.metric(
+        f"DB ping ({h_db.get('backend', 'db')})",
+        f"{h_db.get('ping_ms', 0.0):.1f} ms" if h_db.get("ok") else "ERROR",
+        border=True,
+    )
+    st.metric("Hash chain events", h_chain.get("chain_length", 0), border=True)
+    st.metric(
+        "Ticket ML model",
+        f"{h_ml['accuracy']:.1%}" if h_ml.get("accuracy") is not None else h_ml.get("status", "N/A"),
+        border=True,
+    )
+    st.metric(
+        "Company DBs online",
+        f"{h_conns.get('connected', 0)} / {h_conns.get('total', 0)}",
+        border=True,
+    )
+st.caption(
+    f"Lightweight 10-lakh safeguards: Max UI/proxy rows = {h_scale.get('max_rows_cap', 1000)} · "
+    f"Postgres statement timeout = {h_scale.get('postgres_statement_timeout_ms', 8000)} ms · "
+    f"Equivalence sample cap = {h_scale.get('equivalence_sample_limit', 2000)} · "
+    f"SSRF metadata blocked = {h_scale.get('ssrf_metadata_blocked', True)}"
+)

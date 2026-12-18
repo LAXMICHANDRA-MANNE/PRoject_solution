@@ -458,6 +458,8 @@ def execute_masked_query(
             "columns": res.columns,
             "rows": res.rows,
             "row_count": res.row_count,
+            "truncated": res.truncated,
+            "applied_limit": res.applied_limit,
             "decisions": [asdict(d) for d in res.decisions],
             "metrics": {
                 "validate_ms": res.validate_ms,
@@ -638,9 +640,119 @@ def fetch_admin_statistics() -> Dict[str, Any]:
     return stats
 
 
+def probe_company_url_ui(
+    *,
+    backend: str,
+    dsn: str,
+    allow_private: bool = False,
+    execute_ping: bool = True,
+) -> Dict[str, Any]:
+    use_api = bool(st.session_state.get("use_api", False))
+    api_url = st.session_state.get("api_url", settings.api_base_url)
+    if use_api:
+        return api_request(
+            api_url,
+            st.session_state["auth_token"],
+            "POST",
+            "/admin/connections/probe",
+            json={
+                "backend": backend,
+                "dsn": dsn,
+                "allow_private": allow_private,
+                "execute_ping": execute_ping,
+            },
+        )
+    stores = get_embedded_stores()
+    return stores["connections_registry"].probe_url_security(
+        backend=backend,
+        dsn=dsn,
+        allow_private=allow_private,
+        execute_ping=execute_ping,
+    )
+
+
+def fetch_detailed_health_ui() -> Dict[str, Any]:
+    import time as _time
+
+    backend = st.session_state.get("selected_backend", "sqlite")
+    use_api = bool(st.session_state.get("use_api", False))
+    api_url = st.session_state.get("api_url", settings.api_base_url)
+    if use_api:
+        return api_request(
+            api_url,
+            st.session_state["auth_token"],
+            "GET",
+            "/health/detailed",
+            params={"backend": backend},
+        )
+
+    stores = get_embedded_stores()
+    t0 = _time.perf_counter()
+    db_ok = False
+    db_tables = 0
+    db_err = ""
+    active_backend = backend
+    try:
+        services, _, is_live = init_backend_services(backend, resolve_secret_db_url(backend))
+        if services is not None:
+            conn = services["connector"]
+            conn.ping()
+            db_tables = len(conn.get_schema())
+            db_ok = True
+            active_backend = conn.backend if is_live else f"{backend} (sqlite fallback)"
+    except Exception as exc:
+        db_err = str(exc)[:180]
+    ping_ms = round((_time.perf_counter() - t0) * 1000.0, 2)
+
+    chain_ok, chain_len = stores["audit_logger"].verify_hash_chain()
+    conns = stores["connections_registry"].list_connections()
+    connected_conns = sum(1 for c in conns if c.last_status == "CONNECTED_RO")
+    error_conns = sum(1 for c in conns if c.last_status.startswith("ERROR"))
+
+    ticket_status = "ready"
+    ticket_acc = None
+    try:
+        ev = stores["ticket_analytics"].get_model_evaluation(include_confusion_matrix=False)
+        ticket_acc = round(float(ev.get("accuracy", 0.0)), 4)
+    except Exception:
+        ticket_status = "model_missing"
+
+    return {
+        "status": "HEALTHY" if (db_ok and chain_ok) else "DEGRADED",
+        "checked_at": datetime.now(timezone.utc).isoformat(),
+        "database": {
+            "ok": db_ok,
+            "backend": active_backend,
+            "tables": db_tables,
+            "ping_ms": ping_ms,
+            "error": db_err,
+        },
+        "audit_integrity": {
+            "ok": chain_ok,
+            "chain_length": chain_len,
+        },
+        "ticket_ml": {
+            "status": ticket_status,
+            "accuracy": ticket_acc,
+        },
+        "company_connections": {
+            "total": len(conns),
+            "connected": connected_conns,
+            "errors": error_conns,
+        },
+        "scale_guardrails": {
+            "max_rows_cap": 1000,
+            "postgres_statement_timeout_ms": 8000,
+            "equivalence_sample_limit": 2000,
+            "ssrf_metadata_blocked": True,
+        },
+    }
+
+
 def run_ai_bot_query(
     *,
     prompt: str,
+    mode: str = "auto",
     provider: Optional[str] = None,
     gemini_key: Optional[str] = None,
     openai_key: Optional[str] = None,
@@ -655,13 +767,14 @@ def run_ai_bot_query(
             api_url,
             st.session_state["auth_token"],
             "POST",
-            "/ai/chat",
+            "/ai/assist",
             json={
                 "prompt": prompt,
                 "backend": backend,
                 "context_sql": last_res.get("original_sql"),
                 "context_rows": last_res.get("rows", [])[:20] if last_res.get("rows") else None,
                 "provider": provider,
+                "mode": mode,
             },
         )
 
@@ -682,11 +795,14 @@ def run_ai_bot_query(
             gemini_key_override=gem,
             openai_key_override=oai,
         )
-        resp = bot.answer_and_summarize(
+        telemetry = audit_logger.get_admin_statistics() if user.role == "Admin" else None
+        resp = bot.assist_workspace(
             prompt,
             role=user.role,
+            mode=mode,
             context_rows=last_res.get("rows", [])[:20] if last_res.get("rows") else None,
             context_sql=last_res.get("original_sql"),
+            telemetry=telemetry,
         )
         audit_logger.log_event(
             AuditEntry(
@@ -695,13 +811,13 @@ def run_ai_bot_query(
                 role=user.role,
                 backend=backend,
                 status="ALLOWED",
-                original_sql=f"AI_CHAT intent={resp.intent} prompt={prompt[:120]}",
+                original_sql=f"AI_ASSIST mode={resp.agent_mode} prompt={prompt[:120]}",
                 rewritten_sql=resp.rewritten_sql,
                 row_count=resp.row_count,
                 latency_ms=resp.latency_ms,
                 department=user.department,
                 manager_username=user.manager_username or "",
-                purpose="AI Summarizer & Automator query",
+                purpose=f"AI Agent ({resp.agent_mode})",
                 event_category="AI_BOT",
             )
         )

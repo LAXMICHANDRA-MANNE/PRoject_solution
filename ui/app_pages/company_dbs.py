@@ -10,6 +10,7 @@ from ui.shared import (
     get_current_authenticated_user,
     get_embedded_stores,
     init_backend_services,
+    probe_company_url_ui,
     resolve_secret_db_url,
 )
 
@@ -43,6 +44,11 @@ if user.role == "Admin":
                 type="password",
                 placeholder="postgresql+psycopg2://readonly_user:pass@host:5432/company_db",
             )
+            allow_priv = st.checkbox(
+                "Allow private/internal network URLs (VPC / SSH tunnel; cloud metadata always blocked)",
+                value=False,
+                key="cdb_reg_allow_private",
+            )
             reg_btn = st.form_submit_button("Save & encrypt connection", type="primary")
         if reg_btn:
             try:
@@ -52,7 +58,12 @@ if user.role == "Admin":
                         token,
                         "POST",
                         "/admin/connections",
-                        json={"name": db_name, "backend": db_dialect, "dsn": db_dsn},
+                        json={
+                            "name": db_name,
+                            "backend": db_dialect,
+                            "dsn": db_dsn,
+                            "allow_private": allow_priv,
+                        },
                     )
                 else:
                     get_embedded_stores()["connections_registry"].register_connection(
@@ -60,6 +71,7 @@ if user.role == "Admin":
                         backend=db_dialect,
                         dsn=db_dsn,
                         created_by=user.username,
+                        allow_private=allow_priv,
                     )
                 st.success(f"Registered encrypted connection **{db_name}**.")
                 st.rerun()
@@ -99,6 +111,44 @@ if user.role == "Admin":
             st.rerun()
     else:
         st.info("No external company DB connections registered yet. Using default workspace backend.")
+
+    with st.expander("Private URL & SSRF security probe", icon=":material/shield:", expanded=False):
+        st.caption(
+            "Test internal VPC/SSH tunnel or cloud DB URLs without storing credentials. "
+            "Cloud metadata IPs (169.254.169.254) are always blocked."
+        )
+        with st.form("private_url_probe_form"):
+            pr1, pr2 = st.columns([1, 3])
+            pr_dialect = pr1.selectbox("Dialect", options=["postgres", "mysql", "sqlite"], key="probe_dialect")
+            pr_dsn = pr2.text_input(
+                "Target URL / DSN to probe",
+                type="password",
+                placeholder="postgresql+psycopg2://readonly:pass@10.0.1.25:5432/analytics?sslmode=require",
+                key="probe_dsn_input",
+            )
+            pr_opt1, pr_opt2 = st.columns(2)
+            pr_allow_priv = pr_opt1.checkbox("Allow RFC1918 / private URLs", value=True, key="probe_allow_priv")
+            pr_exec_ping = pr_opt2.checkbox("Execute live read-only ping", value=True, key="probe_exec_ping")
+            probe_btn = st.form_submit_button("Run Private URL & SSRF probe", icon=":material/radar:")
+        if probe_btn and pr_dsn.strip():
+            probe_res = probe_company_url_ui(
+                backend=pr_dialect,
+                dsn=pr_dsn,
+                allow_private=pr_allow_priv,
+                execute_ping=pr_exec_ping,
+            )
+            st.session_state["cdb_last_probe"] = probe_res
+        last_probe = st.session_state.get("cdb_last_probe")
+        if last_probe:
+            with st.container(horizontal=True):
+                st.metric("SSRF verdict", last_probe["ssrf_verdict"], border=True)
+                st.metric("Private network", "Yes" if last_probe["is_private_network"] else "No", border=True)
+                st.metric("TLS enforced", "Yes" if last_probe["tls_enforced"] else "No", border=True)
+                st.metric("Ping status", "OK" if last_probe["ping_ok"] else "Blocked / Failed", border=True)
+                st.metric("Latency", f"{last_probe['latency_ms']:.1f} ms", border=True)
+            st.caption(
+                f"Target: `{last_probe['redacted_dsn']}` · Resolved IPs: {', '.join(last_probe['resolved_ips']) or 'none'} · {last_probe['detail']}"
+            )
 
     st.divider()
 

@@ -102,6 +102,17 @@ class ConnectionCreateRequest(BaseModel):
     name: str = Field(..., min_length=2, max_length=80)
     backend: str = Field(..., description="sqlite | postgres | mysql")
     dsn: str = Field(..., min_length=5, description="SQLAlchemy connection URL")
+    allow_private: Optional[bool] = Field(
+        default=None,
+        description="Explicitly allow RFC1918/localhost URLs (cloud metadata remains blocked)",
+    )
+
+
+class ProbeConnectionRequest(BaseModel):
+    backend: str = Field(..., description="sqlite | postgres | mysql")
+    dsn: str = Field(..., min_length=5, description="SQLAlchemy connection URL")
+    allow_private: bool = Field(default=False)
+    execute_ping: bool = Field(default=True)
 
 
 class EquivalenceJobRequest(BaseModel):
@@ -122,6 +133,7 @@ class AIChatRequest(BaseModel):
     context_sql: Optional[str] = Field(default=None)
     context_rows: Optional[List[Dict[str, Any]]] = Field(default=None)
     provider: Optional[str] = Field(default=None)
+    mode: str = Field(default="auto")
 
 
 class SentimentAnalysisRequest(BaseModel):
@@ -319,6 +331,76 @@ def create_app() -> FastAPI:
             "scanned_columns": len(state.last_scan_report.findings) if state.last_scan_report else 0,
             "auth_mode": "jwt_hierarchical_pbkdf2",
             "registered_connections": len(state.connections_registry.list_connections()),
+        }
+
+    @app.get("/health/detailed")
+    def health_detailed(
+        backend: str = Query(default=settings.default_backend),
+        user: UserAccount = Depends(get_current_user),
+    ) -> Dict[str, Any]:
+        if user.role not in {"Admin", "Analyst"}:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Admin or Analyst role required for detailed system health checks.",
+            )
+        t0 = time.perf_counter()
+        db_ok = False
+        db_tables = 0
+        db_err = ""
+        active_backend = backend
+        try:
+            connector = state.get_connector(backend)
+            connector.ping()
+            db_tables = len(connector.get_schema())
+            db_ok = True
+            active_backend = connector.backend
+        except Exception as exc:
+            db_err = str(exc)[:180]
+        db_ping_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+
+        chain_ok, chain_len = state.audit_logger.verify_hash_chain()
+        conns = state.connections_registry.list_connections()
+        connected_conns = sum(1 for c in conns if c.last_status == "CONNECTED_RO")
+        error_conns = sum(1 for c in conns if c.last_status.startswith("ERROR"))
+
+        ticket_eval_status = "ready"
+        ticket_acc = None
+        try:
+            ev = state.ticket_service.get_model_evaluation(include_confusion_matrix=False)
+            ticket_acc = round(float(ev.get("accuracy", 0.0)), 4)
+        except Exception:
+            ticket_eval_status = "model_missing"
+
+        overall_ok = db_ok and chain_ok
+        return {
+            "status": "HEALTHY" if overall_ok else "DEGRADED",
+            "checked_at": datetime.now(timezone.utc).isoformat(),
+            "database": {
+                "ok": db_ok,
+                "backend": active_backend,
+                "tables": db_tables,
+                "ping_ms": db_ping_ms,
+                "error": db_err,
+            },
+            "audit_integrity": {
+                "ok": chain_ok,
+                "chain_length": chain_len,
+            },
+            "ticket_ml": {
+                "status": ticket_eval_status,
+                "accuracy": ticket_acc,
+            },
+            "company_connections": {
+                "total": len(conns),
+                "connected": connected_conns,
+                "errors": error_conns,
+            },
+            "scale_guardrails": {
+                "max_rows_cap": 1000,
+                "postgres_statement_timeout_ms": 8000,
+                "equivalence_sample_limit": 2000,
+                "ssrf_metadata_blocked": True,
+            },
         }
 
     @app.post("/auth/login")
@@ -653,6 +735,8 @@ def create_app() -> FastAPI:
                 "columns": result.columns,
                 "rows": result.rows,
                 "row_count": result.row_count,
+                "truncated": result.truncated,
+                "applied_limit": result.applied_limit,
                 "decisions": [asdict(d) for d in result.decisions],
                 "metrics": {
                     "validate_ms": result.validate_ms,
@@ -727,10 +811,26 @@ def create_app() -> FastAPI:
                 backend=payload.backend,
                 dsn=payload.dsn,
                 created_by=admin.username,
+                allow_private=payload.allow_private,
             )
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
         return {"connection": conn.to_dict()}
+
+    @app.post("/admin/connections/probe")
+    def probe_company_connection_url(
+        payload: ProbeConnectionRequest,
+        _admin: UserAccount = Depends(require_admin),
+    ) -> Dict[str, Any]:
+        try:
+            return state.connections_registry.probe_url_security(
+                backend=payload.backend,
+                dsn=payload.dsn,
+                allow_private=payload.allow_private,
+                execute_ping=payload.execute_ping,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     @app.post("/admin/connections/{conn_id}/test")
     def test_company_connection(
@@ -908,6 +1008,66 @@ def create_app() -> FastAPI:
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail="Internal server error while processing AI request.",
             )
+        finally:
+            if payload.connection_id and connector is not None:
+                connector.close()
+
+    @app.post("/ai/assist")
+    def ai_assist(
+        payload: AIChatRequest,
+        user: UserAccount = Depends(get_current_user),
+    ) -> Dict[str, Any]:
+        connector: Optional[DatabaseConnector] = None
+        try:
+            connector = state.get_connector(payload.backend, connection_id=payload.connection_id)
+            if not state.policy_engine.tag_map:
+                state.run_scan(connector.backend)
+            bot = BFSIReadOnlyAIBot(
+                connector=connector,
+                policy_engine=state.policy_engine,
+                provider_override=payload.provider,
+            )
+            tel = state.audit_logger.get_admin_statistics() if user.role == "Admin" else None
+            response = bot.assist_workspace(
+                payload.prompt,
+                role=user.role,
+                mode=payload.mode,
+                context_rows=payload.context_rows,
+                context_sql=payload.context_sql,
+                telemetry=tel,
+            )
+            _log_user_event(
+                state,
+                user=user,
+                username_fallback=user.username,
+                backend=payload.connection_id or connector.backend,
+                status_val="ALLOWED",
+                summary_text=f"AI_ASSIST mode={response.agent_mode} prompt={payload.prompt[:120]}",
+                rewritten_sql=response.rewritten_sql,
+                event_category="AI_BOT",
+                purpose="AI Agent Guider/Cleaner/SQL assist",
+                row_count=response.row_count,
+                latency_ms=response.latency_ms,
+            )
+            return response.to_dict()
+        except AIGuardrailError as exc:
+            _log_user_event(
+                state,
+                user=user,
+                username_fallback=user.username,
+                backend=payload.backend,
+                status_val="AI_BLOCKED",
+                summary_text=payload.prompt,
+                event_category="AI_BOT",
+                purpose="Blocked AI guardrail violation",
+                error_code=exc.code,
+                error_message=str(exc),
+                risk_score=90.0,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={"code": exc.code, "message": str(exc)},
+            ) from exc
         finally:
             if payload.connection_id and connector is not None:
                 connector.close()

@@ -316,8 +316,35 @@ class AuditLogger:
             dept_rows = conn.execute(
                 "SELECT COALESCE(NULLIF(department, ''), 'Unassigned') AS dept, COUNT(*) AS cnt FROM audit_events GROUP BY dept"
             ).fetchall()
+            user_rows = conn.execute(
+                """
+                SELECT
+                    username,
+                    role,
+                    COUNT(*) AS total_requests,
+                    SUM(CASE WHEN status = 'ALLOWED' THEN 1 ELSE 0 END) AS allowed_requests,
+                    SUM(CASE WHEN status IN ('BLOCKED', 'AI_BLOCKED') THEN 1 ELSE 0 END) AS blocked_requests,
+                    SUM(CASE WHEN event_category = 'AUTH' AND status = 'ALLOWED' THEN 1 ELSE 0 END) AS logins,
+                    ROUND(AVG(CASE WHEN latency_ms > 0 THEN latency_ms END), 2) AS avg_latency_ms,
+                    MAX(ts_utc) AS last_seen
+                FROM audit_events
+                GROUP BY username, role
+                ORDER BY total_requests DESC
+                LIMIT 20
+                """
+            ).fetchall()
+            auth_row = conn.execute(
+                """
+                SELECT
+                    SUM(CASE WHEN event_category = 'AUTH' AND status = 'ALLOWED' THEN 1 ELSE 0 END) AS login_success_count,
+                    SUM(CASE WHEN event_category = 'AUTH' AND status = 'BLOCKED' THEN 1 ELSE 0 END) AS login_failed_count,
+                    COUNT(DISTINCT CASE WHEN status = 'ALLOWED' THEN username END) AS active_unique_users
+                FROM audit_events
+                """
+            ).fetchone()
             tag_rows = conn.execute(
-                "SELECT tags_triggered, ts_utc, status, latency_ms FROM audit_events ORDER BY id DESC LIMIT 500"
+                "SELECT id, ts_utc, username, role, status, latency_ms, risk_score, event_category, original_sql, tags_triggered "
+                "FROM audit_events ORDER BY id DESC LIMIT 500"
             ).fetchall()
 
         latencies = [float(r["latency_ms"]) for r in lat_rows]
@@ -333,18 +360,66 @@ class AuditLogger:
 
         tag_counts: Dict[str, int] = {}
         timeline_buckets: Dict[str, Dict[str, int]] = {}
+        ml_features: List[List[float]] = []
+        ml_meta: List[Dict[str, Any]] = []
         for r in tag_rows:
-            for tag in json.loads(r["tags_triggered"]):
+            parsed_tags = json.loads(r["tags_triggered"])
+            for tag in parsed_tags:
                 tag_counts[tag] = tag_counts.get(tag, 0) + 1
             bucket = str(r["ts_utc"])[:16]  # YYYY-MM-DDTHH:MM
-            entry = timeline_buckets.setdefault(bucket, {"allowed": 0, "blocked": 0})
+            entry = timeline_buckets.setdefault(bucket, {"allowed": 0, "blocked": 0, "logins": 0})
             if r["status"] == "ALLOWED":
                 entry["allowed"] += 1
             else:
                 entry["blocked"] += 1
+            if r["event_category"] == "AUTH":
+                entry["logins"] += 1
+
+            is_blk = 1.0 if r["status"] in ("BLOCKED", "AI_BLOCKED") else 0.0
+            lat_val = float(r["latency_ms"] or 0.0)
+            risk_val = float(r["risk_score"] or 0.0)
+            ml_features.append([lat_val, risk_val, is_blk, float(len(parsed_tags))])
+            ml_meta.append(
+                {
+                    "id": int(r["id"]),
+                    "ts_utc": str(r["ts_utc"]),
+                    "username": str(r["username"]),
+                    "role": str(r["role"]),
+                    "status": str(r["status"]),
+                    "event_category": str(r["event_category"]),
+                    "latency_ms": round(lat_val, 2),
+                    "risk_score": round(risk_val, 1),
+                    "summary": str(r["original_sql"])[:90],
+                }
+            )
+
+        ml_anomalies: List[Dict[str, Any]] = []
+        ml_status = f"Collecting baseline ({len(ml_features)}/5 real events)"
+        if len(ml_features) >= 5:
+            try:
+                from sklearn.ensemble import IsolationForest
+
+                clf = IsolationForest(contamination=0.15, random_state=42, n_estimators=50)
+                preds = clf.fit_predict(ml_features)
+                scores = clf.decision_function(ml_features)
+                ml_status = f"Active (IsolationForest on {len(ml_features)} real events)"
+                for idx, pred in enumerate(preds):
+                    if int(pred) == -1 or ml_meta[idx]["risk_score"] >= 60.0:
+                        item = dict(ml_meta[idx])
+                        item["anomaly_score"] = round(float(-scores[idx]), 3)
+                        ml_anomalies.append(item)
+                ml_anomalies.sort(key=lambda x: (x["anomaly_score"], x["risk_score"]), reverse=True)
+                ml_anomalies = ml_anomalies[:10]
+            except Exception as exc:
+                ml_status = f"Statistical fallback ({exc})"
 
         timeline = [
-            {"minute": k, "allowed": v["allowed"], "blocked": v["blocked"]}
+            {
+                "minute": k,
+                "allowed": v["allowed"],
+                "blocked": v["blocked"],
+                "logins": v["logins"],
+            }
             for k, v in sorted(timeline_buckets.items())[-20:]
         ]
 
@@ -353,6 +428,9 @@ class AuditLogger:
             "p50_latency_ms": round(p50_ms, 3),
             "p95_latency_ms": round(p95_ms, 3),
             "under_50ms_pct": under_50ms_pct,
+            "login_success_count": int(auth_row["login_success_count"] or 0),
+            "login_failed_count": int(auth_row["login_failed_count"] or 0),
+            "active_unique_users": int(auth_row["active_unique_users"] or 0),
             "by_role": [
                 {"role": r["role"], "status": r["status"], "count": int(r["cnt"])}
                 for r in role_rows
@@ -365,9 +443,27 @@ class AuditLogger:
                 {"department": r["dept"], "count": int(r["cnt"])}
                 for r in dept_rows
             ],
+            "by_user": [
+                {
+                    "username": r["username"],
+                    "role": r["role"],
+                    "total_requests": int(r["total_requests"]),
+                    "allowed_requests": int(r["allowed_requests"] or 0),
+                    "blocked_requests": int(r["blocked_requests"] or 0),
+                    "logins": int(r["logins"] or 0),
+                    "avg_latency_ms": float(r["avg_latency_ms"] or 0.0),
+                    "last_seen": r["last_seen"],
+                }
+                for r in user_rows
+            ],
             "top_tags": [
                 {"tag": k, "count": v}
                 for k, v in sorted(tag_counts.items(), key=lambda kv: kv[1], reverse=True)
             ],
             "timeline": timeline,
+            "ml_telemetry": {
+                "status": ml_status,
+                "anomaly_count": len(ml_anomalies),
+                "anomalies": ml_anomalies,
+            },
         }

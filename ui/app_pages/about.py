@@ -60,11 +60,28 @@ bench_df = pd.DataFrame(
         {"Area": "PII discovery", "Result": "F1 1.00 (45 sensitive, 75 public)", "Scope": "Included synthetic Saffron Bank schema"},
         {"Area": "Proxy overhead", "Result": "7.82 ms max median added", "Scope": "100,000-row transactions benchmark (SQLite)"},
         {"Area": "Ticket classifier", "Result": "100.0% accuracy · 1.000 macro F1", "Scope": "600 held-out synthetic tickets vs 10.8% baseline"},
-        {"Area": "Automated test suite", "Result": "60 passed", "Scope": "SQLi, inference, cross-DB, CORS, XSS/CSV, JWT, UI"},
+        {"Area": "Automated test suite", "Result": "61+ security & UI checks passed", "Scope": "SQLi, inference, cross-DB, SSRF, CORS, XSS/CSV, JWT, UI"},
     ]
 )
 st.dataframe(
     bench_df,
     hide_index=True,
     alt="Verification results across PII discovery, latency, ticket model, and security tests",
+)
+
+st.subheader("Website & AI agent architecture")
+arch_df = pd.DataFrame(
+    [
+        {"Layer": "UI & Theme", "Component": "9 Role-Scoped Streamlit Pages + Royal Blue Theme", "Responsibility": "Navigation, live dashboards, query console, AI Agent dock"},
+        {"Layer": "AI Agent", "Component": "BFSIReadOnlyAIBot + Guardrails", "Responsibility": "App Guider, Prompt-to-SQL Writer, Cleaner Dashboard, Masked Summarizer"},
+        {"Layer": "Auth & RBAC", "Component": "JWT HS256 + PBKDF2 + Rate Limiter", "Responsibility": "Role isolation, token revocation, hierarchical employee governance"},
+        {"Layer": "SQL Proxy", "Component": "SQLGlot AST Validator + Inference Guard + Rewriter", "Responsibility": "Read-only enforcement, 1,000-row cap, SQL-pushdown masking, text scrubber"},
+        {"Layer": "Connectivity", "Component": "DatabaseConnector + CompanyConnectionRegistry", "Responsibility": "Pooled SQLite/Postgres/MySQL, encrypted DSNs, SSRF & Private URL probe"},
+        {"Layer": "Audit & ML", "Component": "SHA256 Audit Chain + IsolationForest + Ticket LinearSVC", "Responsibility": "Real-time login/query telemetry, anomaly scoring, ticket triage & health checks"},
+    ]
+)
+st.dataframe(
+    arch_df,
+    hide_index=True,
+    alt="Full-stack website, AI agent, security, and lightweight multi-DB architecture map",
 )

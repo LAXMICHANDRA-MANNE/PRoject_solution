@@ -161,3 +161,22 @@ def test_streamlit_query_console_supports_registered_company_db(tmp_path: Path, 
     assert not at.exception
     assert not at.error
     assert len(at.dataframe) >= 1
+
+
+def test_streamlit_ai_agent_and_private_url_probe() -> None:
+    at = AppTest.from_file(str(PROJECT_ROOT / "streamlit_app.py"), default_timeout=20).run()
+    _login_app(at, "admin_anita")
+    assert not at.exception
+
+    # Click quick SQL writer inside AI Agent dock and verify suggested SQL renders without error
+    at.button(key="ai_quick_sql").click().run()
+    assert not at.exception
+    assert not at.error
+
+    # Open Company DBs and probe a cloud metadata SSRF IP (must return BLOCKED verdict safely)
+    at.switch_page(str(PROJECT_ROOT / "ui" / "app_pages" / "company_dbs.py")).run()
+    assert not at.exception
+    at.text_input(key="probe_dsn_input").set_value("postgresql+psycopg2://u:p@169.254.169.254:5432/postgres")
+    at.button(key="FormSubmitter:private_url_probe_form-Run Private URL & SSRF probe").click().run()
+    assert not at.exception
+    assert any(m.value == "BLOCKED" for m in at.metric)

@@ -245,6 +245,61 @@ def test_input_validation_bounds_and_dsn_checks(tmp_path: Path) -> None:
             "postgres://user:pw@db.example.com:5432/app"
         ).startswith("postgresql+psycopg2://")
 
+        # SSRF protection: cloud metadata is always blocked, RFC1918 requires explicit allow_private
+        meta_probe = client.post(
+            "/admin/connections/probe",
+            headers=headers,
+            json={
+                "backend": "postgres",
+                "dsn": "postgresql+psycopg2://u:p@169.254.169.254:5432/postgres",
+                "allow_private": True,
+                "execute_ping": False,
+            },
+        )
+        assert meta_probe.status_code == 200
+        assert meta_probe.json()["ssrf_verdict"] == "BLOCKED"
+        assert meta_probe.json()["is_metadata_host"] is True
+
+        priv_blocked = client.post(
+            "/admin/connections/probe",
+            headers=headers,
+            json={
+                "backend": "postgres",
+                "dsn": "postgresql+psycopg2://u:p@10.0.1.25:5432/company",
+                "allow_private": False,
+                "execute_ping": False,
+            },
+        )
+        assert priv_blocked.status_code == 200
+        assert priv_blocked.json()["ssrf_verdict"] == "BLOCKED"
+
+        priv_allowed = client.post(
+            "/admin/connections/probe",
+            headers=headers,
+            json={
+                "backend": "postgres",
+                "dsn": "postgresql+psycopg2://u:p@10.0.1.25:5432/company",
+                "allow_private": True,
+                "execute_ping": False,
+            },
+        )
+        assert priv_allowed.status_code == 200
+        assert priv_allowed.json()["ssrf_verdict"] == "PRIVATE_ALLOWLISTED"
+
+        # 10-lakh lightweight row cap truncates unbounded SELECT cleanly
+        from src.engine import MaskingEngine
+        from src.scanner.detector import PIIScanner
+
+        local_conn = DatabaseConnector("sqlite")
+        rep = PIIScanner().scan_database(local_conn)
+        pe = PolicyEngine()
+        pe.load_scan_tags(rep.to_tag_map())
+        eng = MaskingEngine(connector=local_conn, policy_engine=pe)
+        capped_res = eng.execute_query("SELECT customer_id FROM customers", role="Admin", max_rows=3)
+        assert capped_res.row_count == 3
+        assert capped_res.truncated is True
+        local_conn.close()
+
 
 def test_jwt_hardening_revocation_and_login_rate_limiting(tmp_path: Path) -> None:
     app = _isolated_app(tmp_path)

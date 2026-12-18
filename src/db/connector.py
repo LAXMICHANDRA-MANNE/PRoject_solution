@@ -59,6 +59,7 @@ class DatabaseConnector:
         self.hmac_key = (hmac_key or settings.hmac_key).encode("utf-8")
         self.engine: Engine = self._build_engine()
         self._schema_cache: Optional[Dict[str, TableMetadata]] = None
+        self.last_query_truncated: bool = False
 
     @staticmethod
     def _normalize_postgres_url(db_url: str) -> str:
@@ -126,7 +127,7 @@ class DatabaseConnector:
                 max_overflow=5,
                 pool_recycle=300,
                 pool_timeout=10,
-                connect_args={"options": "-c default_transaction_read_only=on"},
+                connect_args={"options": "-c default_transaction_read_only=on -c statement_timeout=8000"},
                 future=True,
             )
             return engine
@@ -195,17 +196,60 @@ class DatabaseConnector:
         self,
         sql: str,
         params: Optional[Dict[str, Any]] = None,
+        max_rows: Optional[int] = None,
     ) -> Tuple[List[str], List[Dict[str, Any]], float]:
         """
         Execute a validated read-only SQL query and return (columns, rows, elapsed_ms).
+        Uses fetchmany(max_rows + 1) when max_rows is set to prevent large-table OOMs.
         """
         started = time.perf_counter()
+        self.last_query_truncated = False
         with self.engine.connect() as conn:
             result = conn.execute(text(sql), params or {})
             columns = list(result.keys())
-            rows = [dict(zip(columns, row)) for row in result.fetchall()]
+            if max_rows is not None and max_rows > 0:
+                fetched = result.fetchmany(int(max_rows) + 1)
+                if len(fetched) > int(max_rows):
+                    self.last_query_truncated = True
+                    fetched = fetched[: int(max_rows)]
+            else:
+                fetched = result.fetchall()
+            rows = [dict(zip(columns, row)) for row in fetched]
         elapsed_ms = (time.perf_counter() - started) * 1000.0
         return columns, rows, elapsed_ms
+
+    def sample_table_columns(
+        self,
+        table: str,
+        columns: Sequence[str],
+        limit: int = 200,
+        batch_size: int = 25,
+    ) -> Dict[str, List[Any]]:
+        """Sample all columns of a table in batched queries to avoid per-column round-trips."""
+        schema = self.get_schema()
+        if table not in schema:
+            raise KeyError(f"Unknown table: {table}")
+        valid_cols = {c.name for c in schema[table].columns}
+        ordered = [c for c in columns if c in valid_cols]
+        out: Dict[str, List[Any]] = {c: [] for c in ordered}
+        if not ordered:
+            return out
+
+        q_table = self.quote_identifier(table)
+        with self.engine.connect() as conn:
+            for start in range(0, len(ordered), max(1, batch_size)):
+                chunk = ordered[start : start + max(1, batch_size)]
+                select_list = ", ".join(self.quote_identifier(c) for c in chunk)
+                rows = conn.execute(
+                    text(f"SELECT {select_list} FROM {q_table} LIMIT :limit"),
+                    {"limit": int(limit)},
+                ).fetchall()
+                for row in rows:
+                    for idx, col_name in enumerate(chunk):
+                        val = row[idx]
+                        if val is not None and str(val).strip() != "":
+                            out[col_name].append(val)
+        return out
 
     def sample_non_null_values(
         self,
@@ -235,15 +279,32 @@ class DatabaseConnector:
             rows = conn.execute(text(sql), {"limit": int(limit)}).fetchall()
         return [row[0] for row in rows if row[0] is not None and str(row[0]).strip() != ""]
 
-    def get_table_row_counts(self) -> Dict[str, int]:
-        """Return exact row counts for every table in the connected database."""
+    def get_table_row_counts(self, approx_postgres_threshold: int = 100_000) -> Dict[str, int]:
+        """Return row counts for every table, using pg_class estimates for huge Postgres tables."""
         counts: Dict[str, int] = {}
         schema = self.get_schema()
+        pg_estimates: Dict[str, int] = {}
         with self.engine.connect() as conn:
+            if self.backend == "postgres":
+                try:
+                    est_rows = conn.execute(
+                        text(
+                            "SELECT relname, GREATEST(reltuples::bigint, 0) "
+                            "FROM pg_class WHERE relkind = 'r'"
+                        )
+                    ).fetchall()
+                    pg_estimates = {str(r[0]): int(r[1]) for r in est_rows}
+                except Exception:
+                    pg_estimates = {}
+
             for table_name in schema:
-                q_table = self.quote_identifier(table_name)
-                count = conn.execute(text(f"SELECT COUNT(*) FROM {q_table}")).scalar_one()
-                counts[table_name] = int(count)
+                est = pg_estimates.get(table_name)
+                if est is not None and est >= approx_postgres_threshold:
+                    counts[table_name] = est
+                else:
+                    q_table = self.quote_identifier(table_name)
+                    count = conn.execute(text(f"SELECT COUNT(*) FROM {q_table}")).scalar_one()
+                    counts[table_name] = int(count)
         return counts
 
     def close(self) -> None:

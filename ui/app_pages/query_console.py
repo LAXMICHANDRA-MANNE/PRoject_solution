@@ -107,6 +107,9 @@ if st.session_state.get("_last_preset") != preset_name:
     st.session_state["_last_preset"] = preset_name
     st.session_state["sql_input_area"] = PRESET_QUERIES[preset_name]
 
+if "pending_agent_sql" in st.session_state:
+    st.session_state["sql_input_area"] = str(st.session_state.pop("pending_agent_sql"))
+
 sql_input = st.text_area(
     "SQL query (read-only SELECT)",
     height=120,
@@ -142,6 +145,13 @@ if res:
         st.metric("AST validate + guard", f"{metrics.get('validate_ms', 0.0) + metrics.get('guard_ms', 0.0):.2f} ms", border=True)
         st.metric("AST rewrite", f"{metrics['rewrite_ms']:.2f} ms", border=True)
         st.metric("Total execution", f"{total_ms:.2f} ms", delta=sla_delta, border=True)
+
+    if res.get("truncated"):
+        st.warning(
+            f"Results capped at {res.get('applied_limit', res['row_count'])} rows by the 10-lakh lightweight query safeguard. "
+            "Add tighter WHERE filters or explicit LIMIT/keyset pagination to inspect specific slices.",
+            title="Row cap active",
+        )
 
     with st.expander(f"Rewritten SQL ({res['backend']} dialect)", expanded=True):
         st.code(res["rewritten_sql"], language="sql")

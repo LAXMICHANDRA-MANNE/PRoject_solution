@@ -176,9 +176,13 @@ class PIIScanner:
         table: str,
         col: ColumnMetadata,
         sibling_columns: tuple[str, ...] = (),
+        preloaded_samples: Optional[List[Any]] = None,
     ) -> ColumnScanFinding:
         """Classify a single column using non-null samples, metadata heuristics, and contextual entity scoring."""
-        samples = connector.sample_non_null_values(table, col.name, limit=self.sample_size)
+        if preloaded_samples is not None and len(preloaded_samples) >= 5:
+            samples = preloaded_samples
+        else:
+            samples = connector.sample_non_null_values(table, col.name, limit=self.sample_size)
         ctx = score_column_context(
             table=table,
             column=col.name,
@@ -261,14 +265,25 @@ class PIIScanner:
         )
 
     def scan_database(self, connector: DatabaseConnector) -> ScanReport:
-        """Scan all tables and columns in the connected database."""
+        """Scan all tables and columns using batched table sampling with sparse-column fallback."""
         schema = connector.get_schema()
         findings: List[ColumnScanFinding] = []
         for table_name, table_meta in sorted(schema.items()):
             siblings = tuple(c.name for c in table_meta.columns)
+            batched = connector.sample_table_columns(
+                table_name,
+                siblings,
+                limit=self.sample_size,
+            )
             for col in table_meta.columns:
                 findings.append(
-                    self.classify_column(connector, table_name, col, sibling_columns=siblings)
+                    self.classify_column(
+                        connector,
+                        table_name,
+                        col,
+                        sibling_columns=siblings,
+                        preloaded_samples=batched.get(col.name),
+                    )
                 )
 
         return ScanReport(
