@@ -16,6 +16,7 @@ if str(PROJECT_ROOT) not in sys.path:
 from config.settings import settings
 from src.api.app import create_app
 from src.api.auth import build_demo_credential_store
+from src.api.user_store import UserStore
 from src.audit.logger import AuditLogger
 from src.db.checksum import compute_database_snapshot, verify_snapshot_match
 from src.db.connector import DatabaseConnector
@@ -50,14 +51,18 @@ def test_api_role_isolation_audit_scrubbing_and_zero_db_mutation(tmp_path: Path)
     connector.close()
 
     app = create_app()
+    app.state.masking_state.user_store = UserStore(db_path=tmp_path / "test_auth.db")
     app.state.masking_state.audit_logger = AuditLogger(db_path=tmp_path / "test_audit.db")
-    app.state.masking_state.policy_engine = PolicyEngine(overrides_path=tmp_path / "overrides.json")
+    app.state.masking_state.policy_engine = PolicyEngine(
+        overrides_path=tmp_path / "overrides.json",
+        role_policies_path=tmp_path / "role_policies.json",
+    )
 
     with TestClient(app) as client:
         health = client.get("/health")
         assert health.status_code == 200
         assert health.json()["tables"] == 9
-        assert health.json()["auth_mode"] == "pbkdf2_demo_credentials"
+        assert health.json()["auth_mode"] == "jwt_hierarchical_pbkdf2"
 
         support_tok = _login(client, "support_ravi")
         analyst_tok = _login(client, "analyst_kavya")
@@ -132,7 +137,10 @@ def test_api_role_isolation_audit_scrubbing_and_zero_db_mutation(tmp_path: Path)
         assert audit_resp.status_code == 200
         payload = audit_resp.json()
         summary = payload["summary"]
-        assert summary["allowed_count"] == 3
+        sql_allowed = [
+            e for e in payload["events"] if e["status"] == "ALLOWED" and e["event_category"] == "SQL_QUERY"
+        ]
+        assert len(sql_allowed) == 3
         assert summary["blocked_count"] == 1
         assert summary["hash_chain_valid"] is True
 

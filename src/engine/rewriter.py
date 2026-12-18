@@ -14,6 +14,7 @@ from src.db.connector import TableMetadata
 from src.engine.guard import _select_local_aliases, resolve_column_table
 from src.engine.validator import ValidatedQuery
 from src.policy.registry import MaskingDecision, PolicyEngine
+from src.privacy.generalizer import build_generalize_sql
 
 
 @dataclass
@@ -138,6 +139,14 @@ def _rewrite_projection_expr(
         return sqlglot.parse_one(sql_expr, read=dialect)
     if decision.action == "PARTIAL":
         sql_expr = _build_partial_sql(col_sql, dialect, decision.partial_spec)
+        return sqlglot.parse_one(sql_expr, read=dialect)
+    if decision.action == "GENERALIZE":
+        sql_expr = build_generalize_sql(
+            col_sql,
+            dialect,
+            decision.generalize_spec,
+            column_name=decision.column,
+        )
         return sqlglot.parse_one(sql_expr, read=dialect)
     if decision.action in ("REDACT", "DENY"):
         return exp.Literal.string(decision.redact_label)

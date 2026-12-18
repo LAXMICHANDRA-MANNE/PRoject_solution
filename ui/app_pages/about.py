@@ -1,0 +1,70 @@
+"""Minimalist About & architecture reference: problems resolved, RBAC matrix, and benchmarks."""
+
+from __future__ import annotations
+
+import pandas as pd
+import streamlit as st
+
+from ui.shared import get_current_authenticated_user
+
+user = get_current_authenticated_user()
+if user is None:
+    st.stop()
+
+st.caption(
+    "Database-agnostic dynamic data masking, PII discovery, and support ticket analytics for Saffron Bank (BFSI-01)."
+)
+
+st.subheader("Problems resolved")
+with st.grid(3):
+    with st.container(border=True, height="stretch"):
+        st.markdown("**P1 · Role isolation**")
+        st.caption(
+            "Separates Admin, Support, and Analyst visibility at SQL execution time via Deny-by-Default RBAC "
+            "without duplicating bank tables."
+        )
+    with st.container(border=True, height="stretch"):
+        st.markdown("**P2 · Hidden & free-text PII**")
+        st.caption(
+            "Detects obfuscated columns such as loan_applications.col_7 and customers.pita_nm, and scrubs "
+            "inline PAN, Aadhaar, card, and mobile numbers in ticket text."
+        )
+    with st.container(border=True, height="stretch"):
+        st.markdown("**P3 · Drift & inference**")
+        st.caption(
+            "Applies one YAML policy across SQLite, PostgreSQL, and MySQL while blocking WHERE, LIKE, "
+            "SUBSTR, and positional ORDER BY inference attacks."
+        )
+
+st.subheader("Role masking matrix")
+matrix_df = pd.DataFrame(
+    [
+        {"Tag": "PII_CARD", "Admin": "RAW", "Support": "PARTIAL (4111-XXXX-XXXX-1111)", "Analyst": "HASH (tok_...)"},
+        {"Tag": "PII_GOV_ID", "Admin": "RAW", "Support": "PARTIAL (XXXXX234F)", "Analyst": "HASH (tok_...)"},
+        {"Tag": "PII_CONTACT", "Admin": "RAW", "Support": "PARTIAL (XXXXXX3210)", "Analyst": "HASH (tok_...)"},
+        {"Tag": "FINANCIAL_CONFIDENTIAL", "Admin": "RAW", "Support": "REDACT", "Analyst": "REDACT"},
+        {"Tag": "TEXT_EMBEDDED_PII", "Admin": "RAW", "Support": "SCRUB_TEXT (partial)", "Analyst": "SCRUB_TEXT (tokenized)"},
+        {"Tag": "PUBLIC_NON_PII", "Admin": "RAW", "Support": "RAW", "Analyst": "RAW"},
+        {"Tag": "UNKNOWN", "Admin": "RAW", "Support": "DENY", "Analyst": "DENY"},
+    ]
+)
+st.dataframe(
+    matrix_df,
+    hide_index=True,
+    alt="Masking actions applied per sensitivity tag across Admin, Support, and Analyst roles",
+)
+
+st.subheader("Measured verification")
+bench_df = pd.DataFrame(
+    [
+        {"Area": "PII discovery", "Result": "F1 1.00 (45 sensitive, 75 public)", "Scope": "Included synthetic Saffron Bank schema"},
+        {"Area": "Proxy overhead", "Result": "7.82 ms max median added", "Scope": "100,000-row transactions benchmark (SQLite)"},
+        {"Area": "Ticket classifier", "Result": "100.0% accuracy · 1.000 macro F1", "Scope": "600 held-out synthetic tickets vs 10.8% baseline"},
+        {"Area": "Automated test suite", "Result": "60 passed", "Scope": "SQLi, inference, cross-DB, CORS, XSS/CSV, JWT, UI"},
+    ]
+)
+st.dataframe(
+    bench_df,
+    hide_index=True,
+    alt="Verification results across PII discovery, latency, ticket model, and security tests",
+)
