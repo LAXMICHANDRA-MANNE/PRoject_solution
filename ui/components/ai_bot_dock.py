@@ -62,27 +62,38 @@ def render_ai_bot_dock(role: str) -> None:
 
         has_gem = bool(resolve_secret_value("GEMINI_API_KEY") or st.session_state.get("session_gemini_key"))
         has_oai = bool(resolve_secret_value("OPENAI_API_KEY") or st.session_state.get("session_openai_key"))
+        has_ant = bool(resolve_secret_value("ANTHROPIC_API_KEY") or st.session_state.get("session_anthropic_key"))
+        default_prov = (
+            "anthropic"
+            if has_ant and not (has_gem or has_oai)
+            else "openai"
+            if has_oai and not has_gem
+            else "gemini"
+        )
 
-        c1, c2 = st.columns([1, 2], vertical_alignment="bottom")
+        c1, c2 = st.columns([1.2, 1.8], vertical_alignment="bottom")
         provider = c1.segmented_control(
             "LLM provider",
-            options=["gemini", "openai"],
-            default="gemini" if has_gem or not has_oai else "openai",
+            options=["gemini", "openai", "anthropic"],
+            default=default_prov,
             required=True,
+            format_func=lambda p: {"gemini": "Gemini", "openai": "OpenAI", "anthropic": "Claude"}[p],
             key="ai_provider_select",
         )
-        if not (has_gem or has_oai):
+        if not (has_gem or has_oai or has_ant):
             key_input = c2.text_input(
                 "Optional LLM API key",
                 type="password",
-                placeholder="Optional Gemini/OpenAI key for narrative summaries",
+                placeholder="Paste Gemini, OpenAI, or Claude key",
                 key="ai_session_api_key",
             )
             if key_input.strip():
                 if provider == "gemini":
                     st.session_state["session_gemini_key"] = key_input.strip()
-                else:
+                elif provider == "openai":
                     st.session_state["session_openai_key"] = key_input.strip()
+                else:
+                    st.session_state["session_anthropic_key"] = key_input.strip()
 
         q_cols = st.columns(4)
         quick_prompt = None
@@ -139,6 +150,7 @@ def render_ai_bot_dock(role: str) -> None:
                         provider=provider,
                         gemini_key=st.session_state.get("session_gemini_key"),
                         openai_key=st.session_state.get("session_openai_key"),
+                        anthropic_key=st.session_state.get("session_anthropic_key"),
                     )
                     for step in res.get("steps", []):
                         st.write(step)

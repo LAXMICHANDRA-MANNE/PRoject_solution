@@ -770,6 +770,7 @@ def run_ai_bot_query(
     provider: Optional[str] = None,
     gemini_key: Optional[str] = None,
     openai_key: Optional[str] = None,
+    anthropic_key: Optional[str] = None,
 ) -> Dict[str, Any]:
     backend = st.session_state.get("selected_backend", "sqlite")
     use_api = bool(st.session_state.get("use_api", False))
@@ -801,6 +802,7 @@ def run_ai_bot_query(
     now_iso = datetime.now(timezone.utc).isoformat()
     gem = gemini_key or resolve_secret_value("GEMINI_API_KEY")
     oai = openai_key or resolve_secret_value("OPENAI_API_KEY")
+    ant = anthropic_key or resolve_secret_value("ANTHROPIC_API_KEY")
     try:
         bot = BFSIReadOnlyAIBot(
             connector=services["connector"],
@@ -808,6 +810,7 @@ def run_ai_bot_query(
             provider_override=provider,
             gemini_key_override=gem,
             openai_key_override=oai,
+            anthropic_key_override=ant,
         )
         telemetry = audit_logger.get_admin_statistics() if user.role == "Admin" else None
         resp = bot.assist_workspace(

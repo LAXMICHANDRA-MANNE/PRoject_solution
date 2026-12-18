@@ -82,6 +82,18 @@ def test_ai_bot_requires_external_key_and_executes_masked_readonly_sql(monkeypat
     assert "*" in str(res.rows_preview[0]["mob_no"])
     # Ensure summary prompt sent to LLM contained masked phone, never unmasked 10-digit raw mobile
     assert "*" in captured_prompts[-1]
+
+    # Verify Anthropic Claude provider routing also respects masking & guardrails
+    bot_ant = BFSIReadOnlyAIBot(
+        connector=connector,
+        policy_engine=policy,
+        provider_override="anthropic",
+        anthropic_key_override="test-ant-key",
+    )
+    res_ant = bot_ant.answer_and_summarize("Summarize top 5 customers", role="Support")
+    assert res_ant.provider == "anthropic"
+    assert res_ant.model == "claude-haiku-4-5"
+    assert res_ant.row_count == 5
     connector.close()
 
 

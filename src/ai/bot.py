@@ -147,18 +147,22 @@ def resolve_llm_credentials(
     provider_override: Optional[str] = None,
     gemini_key_override: Optional[str] = None,
     openai_key_override: Optional[str] = None,
+    anthropic_key_override: Optional[str] = None,
 ) -> tuple[str, str, str]:
     """
     Resolve active external LLM provider, API key, and model name.
 
     Checks overrides first, then environment variables / settings.
-    Raises LLMConfigurationError if neither Gemini nor OpenAI key is present.
+    Raises LLMConfigurationError if no Gemini, OpenAI, or Anthropic key is present.
     """
     gemini_key = (gemini_key_override or os.getenv("GEMINI_API_KEY", "") or settings.gemini_api_key).strip()
     openai_key = (openai_key_override or os.getenv("OPENAI_API_KEY", "") or settings.openai_api_key).strip()
+    anthropic_key = (anthropic_key_override or os.getenv("ANTHROPIC_API_KEY", "") or settings.anthropic_api_key).strip()
     preferred = (provider_override or os.getenv("LLM_PROVIDER", settings.llm_provider) or "gemini").strip().lower()
     model_override = (os.getenv("LLM_MODEL", "") or settings.llm_model).strip()
 
+    if preferred == "anthropic" and anthropic_key:
+        return "anthropic", anthropic_key, model_override or "claude-haiku-4-5"
     if preferred == "openai" and openai_key:
         return "openai", openai_key, model_override or "gpt-4o-mini"
     if preferred == "gemini" and gemini_key:
@@ -167,9 +171,11 @@ def resolve_llm_credentials(
         return "gemini", gemini_key, model_override or "gemini-2.5-flash"
     if openai_key:
         return "openai", openai_key, model_override or "gpt-4o-mini"
+    if anthropic_key:
+        return "anthropic", anthropic_key, model_override or "claude-haiku-4-5"
 
     raise LLMConfigurationError(
-        "External LLM API key required: set GEMINI_API_KEY or OPENAI_API_KEY in .env or Streamlit Secrets."
+        "External LLM API key required: set GEMINI_API_KEY, OPENAI_API_KEY, or ANTHROPIC_API_KEY in .env or Streamlit Secrets."
     )
 
 
@@ -219,11 +225,40 @@ def _call_openai_rest(api_key: str, model: str, system_prompt: str, user_prompt:
     return str(choices[0]["message"]["content"]).strip()
 
 
+def _call_anthropic_rest(api_key: str, model: str, system_prompt: str, user_prompt: str) -> str:
+    resp = requests.post(
+        "https://api.anthropic.com/v1/messages",
+        headers={
+            "x-api-key": api_key,
+            "anthropic-version": "2023-06-01",
+            "content-type": "application/json",
+        },
+        json={
+            "model": model,
+            "max_tokens": 700,
+            "temperature": 0.1,
+            "system": system_prompt,
+            "messages": [{"role": "user", "content": user_prompt}],
+        },
+        timeout=25,
+    )
+    if resp.status_code >= 400:
+        raise RuntimeError(f"Anthropic API error ({resp.status_code}): {resp.text[:250]}")
+    data = resp.json()
+    content = data.get("content") or []
+    text_parts = [str(b.get("text", "")) for b in content if isinstance(b, dict) and b.get("type") == "text"]
+    if not text_parts:
+        raise RuntimeError("Anthropic API returned no text content.")
+    return "\n".join(text_parts).strip()
+
+
 def _invoke_llm(provider: str, api_key: str, model: str, system_prompt: str, user_prompt: str) -> str:
     if provider == "gemini":
         return _call_gemini_rest(api_key, model, system_prompt, user_prompt)
     if provider == "openai":
         return _call_openai_rest(api_key, model, system_prompt, user_prompt)
+    if provider == "anthropic":
+        return _call_anthropic_rest(api_key, model, system_prompt, user_prompt)
     raise LLMConfigurationError(f"Unsupported LLM provider '{provider}'.")
 
 
@@ -244,6 +279,7 @@ class BFSIReadOnlyAIBot:
         provider_override: Optional[str] = None,
         gemini_key_override: Optional[str] = None,
         openai_key_override: Optional[str] = None,
+        anthropic_key_override: Optional[str] = None,
     ) -> None:
         self.connector = connector
         self.policy_engine = policy_engine
@@ -251,6 +287,7 @@ class BFSIReadOnlyAIBot:
         self.provider_override = provider_override
         self.gemini_key_override = gemini_key_override
         self.openai_key_override = openai_key_override
+        self.anthropic_key_override = anthropic_key_override
 
     def _schema_summary(self) -> str:
         schema = self.connector.get_schema()
@@ -278,6 +315,7 @@ class BFSIReadOnlyAIBot:
             provider_override=self.provider_override,
             gemini_key_override=self.gemini_key_override,
             openai_key_override=self.openai_key_override,
+            anthropic_key_override=self.anthropic_key_override,
         )
 
         steps: List[str] = [
@@ -381,6 +419,7 @@ class BFSIReadOnlyAIBot:
                 provider_override=self.provider_override,
                 gemini_key_override=self.gemini_key_override,
                 openai_key_override=self.openai_key_override,
+                anthropic_key_override=self.anthropic_key_override,
             )
             return True
         except LLMConfigurationError:
