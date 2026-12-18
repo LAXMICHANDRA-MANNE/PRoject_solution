@@ -1,8 +1,9 @@
 {
+  "source": "/Users/chandanmanne/Desktop/zenith_solution/Problem_statement_requirement/B1_Smart_Data_Masking_PII/data/csv/support_tickets.csv",
   "source_sha256": "27f78a9ce164c43fd5354c6c657a663fdea64f969eac5a4b61ada1e1a2b66ad2",
   "sklearn_version": "1.9.1",
   "seed": 42,
-  "split": "first fold of 5-fold stratified group split by normalized text",
+  "split": "first fold of 5-fold stratified group split by PII-scrubbed normalized text",
   "training_examples_added": 68,
   "example_weight": 10.0,
   "rows": 3000,
@@ -31,6 +32,181 @@
   "macro_f1": 1.0,
   "baseline_accuracy": 0.10833333333333334,
   "baseline_macro_f1": 0.011499336576735956,
+  "cv_5fold": {
+    "folds": 5,
+    "accuracy_mean": 1.0,
+    "accuracy_min": 1.0,
+    "macro_f1_mean": 1.0
+  },
+  "independent_ood_eval": {
+    "benchmark_file": "independent_ticket_eval.json",
+    "samples": 85,
+    "categories": 17,
+    "accuracy": 0.8941,
+    "macro_f1": 0.8957,
+    "mean_confidence": 0.5818,
+    "error_count": 9,
+    "per_category": [
+      {
+        "category": "ATM - Cash Not Dispensed",
+        "samples": 5,
+        "correct": 5,
+        "accuracy": 1.0
+      },
+      {
+        "category": "Account Statement",
+        "samples": 5,
+        "correct": 4,
+        "accuracy": 0.8
+      },
+      {
+        "category": "Branch Service",
+        "samples": 5,
+        "correct": 5,
+        "accuracy": 1.0
+      },
+      {
+        "category": "Card - Lost/Stolen",
+        "samples": 5,
+        "correct": 4,
+        "accuracy": 0.8
+      },
+      {
+        "category": "Charges Reversal",
+        "samples": 5,
+        "correct": 5,
+        "accuracy": 1.0
+      },
+      {
+        "category": "Cheque Book",
+        "samples": 5,
+        "correct": 5,
+        "accuracy": 1.0
+      },
+      {
+        "category": "Contact Update",
+        "samples": 5,
+        "correct": 4,
+        "accuracy": 0.8
+      },
+      {
+        "category": "Credit Card - Dispute",
+        "samples": 5,
+        "correct": 4,
+        "accuracy": 0.8
+      },
+      {
+        "category": "Dormant Account",
+        "samples": 5,
+        "correct": 3,
+        "accuracy": 0.6
+      },
+      {
+        "category": "Fraud Report",
+        "samples": 5,
+        "correct": 5,
+        "accuracy": 1.0
+      },
+      {
+        "category": "KYC - Update",
+        "samples": 5,
+        "correct": 4,
+        "accuracy": 0.8
+      },
+      {
+        "category": "Loan Query",
+        "samples": 5,
+        "correct": 4,
+        "accuracy": 0.8
+      },
+      {
+        "category": "NRI/FATCA",
+        "samples": 5,
+        "correct": 5,
+        "accuracy": 1.0
+      },
+      {
+        "category": "Net Banking/App",
+        "samples": 5,
+        "correct": 5,
+        "accuracy": 1.0
+      },
+      {
+        "category": "Nominee Update",
+        "samples": 5,
+        "correct": 5,
+        "accuracy": 1.0
+      },
+      {
+        "category": "PAN/TDS",
+        "samples": 5,
+        "correct": 5,
+        "accuracy": 1.0
+      },
+      {
+        "category": "UPI - Failed Transaction",
+        "samples": 5,
+        "correct": 4,
+        "accuracy": 0.8
+      }
+    ],
+    "misclassified": [
+      {
+        "text": "PhonePe QR scan paid 650 at pharmacy, screen showed timed out yet SMS confirmed debit. Need auto-reversal status.",
+        "expected": "UPI - Failed Transaction",
+        "predicted": "Branch Service",
+        "confidence": 0.0998
+      },
+      {
+        "text": "CKYC number updated after address shift, kindly clear the pending compliance hold on my savings profile.",
+        "expected": "KYC - Update",
+        "predicted": "Contact Update",
+        "confidence": 0.3227
+      },
+      {
+        "text": "naya mobile number link karwana hai khate me aur ghar ka pata bhi badalna hai, offline branch jaana padega kya",
+        "expected": "Contact Update",
+        "predicted": "Branch Service",
+        "confidence": 0.3196
+      },
+      {
+        "text": "Left my Visa platinum card at an airport lounge and someone might misuse it, please hotlist permanently.",
+        "expected": "Card - Lost/Stolen",
+        "predicted": "Fraud Report",
+        "confidence": 0.385
+      },
+      {
+        "text": "Requesting NOC and foreclosure balance statement since my education loan final installment cleared last Friday.",
+        "expected": "Loan Query",
+        "predicted": "Account Statement",
+        "confidence": 0.4528
+      },
+      {
+        "text": "Unable to export CSV/PDF transaction history older than 90 days for business audit reconciliation.",
+        "expected": "Account Statement",
+        "predicted": "Fraud Report",
+        "confidence": 0.2303
+      },
+      {
+        "text": "My Mastercard statement shows an extra Rs 3,200 tip surcharge I never signed for on the restaurant POS slip.",
+        "expected": "Credit Card - Dispute",
+        "predicted": "Account Statement",
+        "confidence": 0.2605
+      },
+      {
+        "text": "mera purana khata 2 saal se band pada hai usko dubara chalu karwana hai, kya document lagega",
+        "expected": "Dormant Account",
+        "predicted": "KYC - Update",
+        "confidence": 0.1719
+      },
+      {
+        "text": "System marked my secondary savings account as inoperative; submitted fresh transaction and KYC to re-enable debit.",
+        "expected": "Dormant Account",
+        "predicted": "KYC - Update",
+        "confidence": 0.56
+      }
+    ]
+  },
   "per_category": {
     "ATM - Cash Not Dispensed": {
       "precision": 1.0,

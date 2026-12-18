@@ -112,6 +112,10 @@ def test_model_evaluation_and_missing_artifact_503(tmp_path: Path) -> None:
         assert data["accuracy_lift"] > 0.8
         assert len(data["confusion_matrix"]) == 17
         assert data["lowest_support_categories"][0]["category"] == "NRI/FATCA"
+        assert data["cv_5fold"]["folds"] == 5
+        assert data["independent_ood_eval"]["samples"] == 85
+        assert 0.75 <= data["independent_ood_eval"]["accuracy"] < 1.0
+        assert len(data["independent_ood_eval"]["misclassified"]) >= 1
 
         compact = client.get(
             "/analytics/tickets/model/evaluation?include_confusion_matrix=false",

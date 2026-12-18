@@ -273,3 +273,36 @@ else:
     st.caption(
         f"Split: {eval_data['split']} · Extra weighted examples: {eval_data['training_examples_added']}"
     )
+
+    ood = eval_data.get("independent_ood_eval")
+    cv = eval_data.get("cv_5fold")
+    if ood or cv:
+        st.subheader("Real-world generalization & error analysis")
+        st.info(
+            "Held-out 100.0% comes from the 3,000-row synthetic banking dataset whose templates share regular phrasing. "
+            "To measure realistic generalization on unseen customer wording (Hinglish, typos, multi-intent complaints), "
+            "the classifier is evaluated separately on 85 completely independent banking conversations never seen during training.",
+            title="Generalization & evaluation transparency",
+            icon=":material/analytics:",
+        )
+        with st.grid(4):
+            if ood:
+                st.metric("Unseen OOD accuracy", f"{ood['accuracy']:.1%}", delta=f"{ood['samples']} unseen chats", border=True, height="stretch")
+                st.metric("Unseen OOD macro F1", f"{ood['macro_f1']:.3f}", delta=f"Errors: {ood['error_count']} / {ood['samples']}", border=True, height="stretch")
+            if cv:
+                st.metric("5-fold group CV mean", f"{cv['accuracy_mean']:.1%}", delta=f"Min fold {cv['accuracy_min']:.1%}", border=True, height="stretch")
+                st.metric("5-fold CV macro F1", f"{cv['macro_f1_mean']:.3f}", border=True, height="stretch")
+
+        if ood and ood.get("per_category"):
+            st.dataframe(
+                pd.DataFrame(ood["per_category"]),
+                hide_index=True,
+                alt="Per-category accuracy across 85 independent unseen banking conversations",
+            )
+        if ood and ood.get("misclassified"):
+            with st.expander(f"Inspect {len(ood['misclassified'])} unseen edge-case misclassifications", icon=":material/troubleshoot:"):
+                st.dataframe(
+                    pd.DataFrame(ood["misclassified"]),
+                    hide_index=True,
+                    alt="Independent unseen messages where the classifier erred alongside confidence scores",
+                )

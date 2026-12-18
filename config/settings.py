@@ -60,6 +60,12 @@ TICKET_METRICS_PATH = Path(
 TICKET_EXAMPLES_PATH = Path(
     os.getenv("TICKET_EXAMPLES_PATH", str(PROJECT_ROOT / "analytics" / "category_examples.json"))
 )
+TICKET_INDEPENDENT_EVAL_PATH = Path(
+    os.getenv(
+        "TICKET_INDEPENDENT_EVAL_PATH",
+        str(PROJECT_ROOT / "analytics" / "independent_ticket_eval.json"),
+    )
+)
 DEV_SECRETS_PATH = AUDIT_DATA_DIR / ".dev_secrets.json"
 
 

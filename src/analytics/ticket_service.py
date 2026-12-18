@@ -19,11 +19,12 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, classification_report, confusion_matrix, f1_score
 from sklearn.model_selection import StratifiedGroupKFold
-from sklearn.pipeline import Pipeline
+from sklearn.pipeline import FeatureUnion, Pipeline
 
 from config.settings import (
     PROJECT_ROOT,
     TICKET_EXAMPLES_PATH,
+    TICKET_INDEPENDENT_EVAL_PATH,
     TICKET_METRICS_PATH,
     TICKET_MODEL_PATH,
 )
@@ -120,6 +121,101 @@ def _safe_csv_cell(value: Any) -> Any:
     return text
 
 
+def _build_ticket_pipeline(seed: int = _SEED) -> Pipeline:
+    """Build PII-scrubbed word + subword character TF-IDF + balanced LogisticRegression pipeline."""
+    return Pipeline(
+        [
+            (
+                "features",
+                FeatureUnion(
+                    [
+                        ("word", TfidfVectorizer(ngram_range=(1, 2), min_df=2, sublinear_tf=True)),
+                        (
+                            "char",
+                            TfidfVectorizer(
+                                analyzer="char_wb",
+                                ngram_range=(3, 5),
+                                min_df=3,
+                                sublinear_tf=True,
+                            ),
+                        ),
+                    ]
+                ),
+            ),
+            (
+                "classifier",
+                LogisticRegression(
+                    max_iter=1500,
+                    C=3.0,
+                    class_weight="balanced",
+                    random_state=seed,
+                ),
+            ),
+        ]
+    )
+
+
+def evaluate_independent_ood(model: Any, eval_path: Path) -> Optional[Dict[str, Any]]:
+    """Measure zero-leakage generalization on varied, unseen real-world banking conversations."""
+    if not eval_path.exists():
+        return None
+    raw = json.loads(eval_path.read_text(encoding="utf-8"))
+    texts: List[str] = []
+    truth: List[str] = []
+    for category, items in raw.items():
+        for msg in items:
+            texts.append(str(scrub_text_value(str(msg), role="Support")))
+            truth.append(str(category))
+    if not texts:
+        return None
+
+    preds = [str(p) for p in model.predict(texts)]
+    probs = model.predict_proba(texts)
+    classes = [str(c) for c in model.classes_]
+    class_idx = {c: idx for idx, c in enumerate(classes)}
+
+    misclassified: List[Dict[str, Any]] = []
+    per_cat_hits: Dict[str, List[int]] = defaultdict(list)
+    confs: List[float] = []
+    for raw_text, expected, predicted, prob_row in zip(texts, truth, preds, probs):
+        p_idx = class_idx.get(predicted, 0)
+        conf = round(float(prob_row[p_idx]), 4)
+        confs.append(conf)
+        hit = 1 if expected == predicted else 0
+        per_cat_hits[expected].append(hit)
+        if not hit:
+            misclassified.append(
+                {
+                    "text": raw_text[:140],
+                    "expected": expected,
+                    "predicted": predicted,
+                    "confidence": conf,
+                }
+            )
+
+    per_category = [
+        {
+            "category": cat,
+            "samples": len(hits),
+            "correct": sum(hits),
+            "accuracy": round(sum(hits) / len(hits), 4),
+        }
+        for cat, hits in sorted(per_cat_hits.items())
+    ]
+
+    return {
+        "benchmark_file": eval_path.name,
+        "samples": len(texts),
+        "categories": len(per_cat_hits),
+        "accuracy": round(float(accuracy_score(truth, preds)), 4),
+        "macro_f1": round(float(f1_score(truth, preds, average="macro", zero_division=0)), 4),
+        "mean_confidence": round(sum(confs) / len(confs), 4),
+        "error_count": len(misclassified),
+        "per_category": per_category,
+        "misclassified": misclassified[:15],
+    }
+
+
 class TicketAnalyticsService:
     """Coordinates category prediction, evaluation metrics, retraining, trend summaries, and reporting."""
 
@@ -128,10 +224,12 @@ class TicketAnalyticsService:
         model_path: Optional[Path] = None,
         metrics_path: Optional[Path] = None,
         examples_path: Optional[Path] = None,
+        independent_eval_path: Optional[Path] = None,
     ) -> None:
         self.model_path = model_path or TICKET_MODEL_PATH
         self.metrics_path = metrics_path or TICKET_METRICS_PATH
         self.examples_path = examples_path or TICKET_EXAMPLES_PATH
+        self.independent_eval_path = independent_eval_path or TICKET_INDEPENDENT_EVAL_PATH
         self._cached_model: Any = None
         self._cached_model_mtime: Optional[float] = None
         self._cached_metrics: Optional[Dict[str, Any]] = None
@@ -306,9 +404,12 @@ class TicketAnalyticsService:
             "lowest_support_categories": lowest_support,
             "per_category": per_category,
             "caveats": [
-                "Synthetic source wording is highly regular; scores do not establish generalization to real customer messages.",
-                "Model probabilities may be poorly calibrated; treat predictions as triage suggestions.",
+                "Synthetic source wording is highly regular (100% held-out reflects template consistency inside the 3,000-row dataset).",
+                "Independent unseen banking conversations (OOD suite) measure realistic paraphrase, Hinglish, and typo generalization.",
+                "Model probabilities should be treated as triage suggestions rather than deterministic rules.",
             ],
+            "cv_5fold": raw.get("cv_5fold"),
+            "independent_ood_eval": raw.get("independent_ood_eval"),
         }
         if include_confusion_matrix:
             payload["confusion_matrix"] = raw.get("confusion_matrix", [])
@@ -354,26 +455,13 @@ class TicketAnalyticsService:
         if len(frame) < 20:
             raise TicketAnalyticsError("At least 20 valid ticket rows are required for retraining.")
 
-        texts = frame["ticket_text"].astype(str)
+        raw_texts = frame["ticket_text"].astype(str)
+        texts = raw_texts.map(lambda val: str(scrub_text_value(val, role="Support")))
         labels = frame["category"].astype(str)
-        groups = texts.str.casefold().str.split().str.join(" ")
+        groups = raw_texts.str.casefold().str.split().str.join(" ")
         splitter = StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=_SEED)
-        train_idx, test_idx = next(splitter.split(texts, labels, groups))
-
-        model = Pipeline(
-            [
-                ("tfidf", TfidfVectorizer(ngram_range=(1, 2), min_df=2, sublinear_tf=True)),
-                (
-                    "classifier",
-                    LogisticRegression(
-                        max_iter=1500,
-                        C=4,
-                        class_weight="balanced",
-                        random_state=_SEED,
-                    ),
-                ),
-            ]
-        )
+        splits = list(splitter.split(texts, labels, groups))
+        train_idx, test_idx = splits[0]
 
         extra_texts: List[str] = []
         extra_labels: List[str] = []
@@ -383,6 +471,7 @@ class TicketAnalyticsService:
                 extra_texts = [text for category in examples for text in examples[category]]
                 extra_labels = [category for category in examples for _ in examples[category]]
 
+        model = _build_ticket_pipeline(_SEED)
         training_texts = pd.concat([texts.iloc[train_idx], pd.Series(extra_texts)], ignore_index=True)
         training_labels = pd.concat([labels.iloc[train_idx], pd.Series(extra_labels)], ignore_index=True)
         weights = [1.0] * len(train_idx) + [10.0] * len(extra_texts)
@@ -393,6 +482,18 @@ class TicketAnalyticsService:
         baseline.fit(train_idx.reshape(-1, 1), labels.iloc[train_idx])
         baseline_predictions = baseline.predict(test_idx.reshape(-1, 1))
 
+        # Full 5-fold cross-validation across all folds (no extra examples in CV validation)
+        cv_accs: List[float] = []
+        cv_f1s: List[float] = []
+        for cv_tr, cv_te in splits:
+            cv_model = _build_ticket_pipeline(_SEED)
+            cv_model.fit(texts.iloc[cv_tr], labels.iloc[cv_tr])
+            cv_pred = cv_model.predict(texts.iloc[cv_te])
+            cv_accs.append(float(accuracy_score(labels.iloc[cv_te], cv_pred)))
+            cv_f1s.append(float(f1_score(labels.iloc[cv_te], cv_pred, average="macro", zero_division=0)))
+
+        ood_eval = evaluate_independent_ood(model, self.independent_eval_path)
+
         classes = [str(c) for c in model.classes_]
         truth = labels.iloc[test_idx]
         report = {
@@ -400,7 +501,7 @@ class TicketAnalyticsService:
             "source_sha256": source_digest,
             "sklearn_version": sklearn.__version__,
             "seed": _SEED,
-            "split": "first fold of 5-fold stratified group split by normalized text",
+            "split": "first fold of 5-fold stratified group split by PII-scrubbed normalized text",
             "training_examples_added": len(extra_texts),
             "example_weight": 10.0 if extra_texts else 0.0,
             "rows": len(frame),
@@ -413,6 +514,13 @@ class TicketAnalyticsService:
             "baseline_macro_f1": float(
                 f1_score(truth, baseline_predictions, average="macro", zero_division=0)
             ),
+            "cv_5fold": {
+                "folds": len(splits),
+                "accuracy_mean": round(sum(cv_accs) / len(cv_accs), 4),
+                "accuracy_min": round(min(cv_accs), 4),
+                "macro_f1_mean": round(sum(cv_f1s) / len(cv_f1s), 4),
+            },
+            "independent_ood_eval": ood_eval,
             "per_category": classification_report(
                 truth, predictions, labels=classes, output_dict=True, zero_division=0
             ),

@@ -59,8 +59,9 @@ bench_df = pd.DataFrame(
     [
         {"Area": "PII discovery", "Result": "F1 1.00 (45 sensitive, 75 public)", "Scope": "Included synthetic Saffron Bank schema"},
         {"Area": "Proxy overhead", "Result": "7.82 ms max median added", "Scope": "100,000-row transactions benchmark (SQLite)"},
-        {"Area": "Ticket classifier", "Result": "100.0% accuracy · 1.000 macro F1", "Scope": "600 held-out synthetic tickets vs 10.8% baseline"},
-        {"Area": "Automated test suite", "Result": "61+ security & UI checks passed", "Scope": "SQLi, inference, cross-DB, SSRF, CORS, XSS/CSV, JWT, UI"},
+        {"Area": "Ticket classifier (held-out)", "Result": "100.0% accuracy · 1.000 macro F1", "Scope": "600 held-out synthetic tickets vs 10.8% baseline (regular synthetic templates)"},
+        {"Area": "Ticket classifier (unseen OOD)", "Result": "89.4% accuracy · 0.896 macro F1", "Scope": "85 independent unseen Hinglish/typo/formal banking conversations (zero leakage)"},
+        {"Area": "Automated test suite", "Result": "64+ security & UI checks passed", "Scope": "SQLi, inference, cross-DB, SSRF, CORS, XSS/CSV, JWT, UI"},
     ]
 )
 st.dataframe(

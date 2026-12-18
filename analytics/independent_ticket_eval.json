@@ -1,0 +1,121 @@
+{
+  "UPI - Failed Transaction": [
+    "bhai gpay se 2400 bheja dost ko paise mere khate se kat gaye par usko receive nahi hua, RRN 412988102211 check karwao",
+    "PhonePe QR scan paid 650 at pharmacy, screen showed timed out yet SMS confirmed debit. Need auto-reversal status.",
+    "Transferred 12000 via BHIM VPA and merchant says gateway failed—when will T+1 refund credit back?",
+    "sent rs 890 on upi twice by mistake cuz first attempt hung in pending state, please settle stuck txn",
+    "UPI server busy dikha raha tha par balance deduct ho gaya 1500 rupaye, merchant ko payment nahi mili"
+  ],
+  "KYC - Update": [
+    "Video KYC call disconnected halfway yesterday and now portal asks me to re-verify Aadhaar biometric details.",
+    "Uploaded fresh passport and utility bill for periodic re-kyc compliance two weeks back, account still restricted.",
+    "CKYC number updated after address shift, kindly clear the pending compliance hold on my savings profile.",
+    "branch me form aur photo de diya tha re-kyc ke liye, abhi bhi app me document verification pending aa raha hai",
+    "Need to submit Form 60 / updated identity proof to remove the periodic KYC freeze alert on my account."
+  ],
+  "Contact Update": [
+    "Changed my SIM to a new postpaid number 9820112233, old mobile is dead so OTPs aren't arriving—how to update?",
+    "Moved to Bengaluru for work; want my correspondence flat address and personal gmail updated on banking records.",
+    "Please switch my registered email ID from college domain to priya.sharma@example.org for e-alerts.",
+    "naya mobile number link karwana hai khate me aur ghar ka pata bhi badalna hai, offline branch jaana padega kya",
+    "My SMS alerts are still going to my previous phone number; kindly update communication details in CIF."
+  ],
+  "Card - Lost/Stolen": [
+    "Dropped my wallet in the metro tonight with both debit and ATM cards inside—freeze them immediately!",
+    "Left my Visa platinum card at an airport lounge and someone might misuse it, please hotlist permanently.",
+    "purse chori ho gaya market me jisme mera debit card tha, turant block karke naya card issue karo",
+    "Cannot find my corporate debit card since morning; kindly disable contactless and card-present usage right now.",
+    "Lost my card while travelling in Goa, card ending 4419 needs urgent hotlisting and replacement dispatch."
+  ],
+  "Net Banking/App": [
+    "Mobile banking Android app keeps force-closing right after biometric fingerprint login since yesterday's update.",
+    "Entered wrong login passcode 3 times on corporate portal and now net banking access is locked out.",
+    "Browser shows session expired error on every fund transfer click when using Chrome net banking portal.",
+    "app khul hi nahi raha hai login karne par loading ghumta rehta hai, forgot password sms bhi nahi aa raha",
+    "MPIN reset button is greyed out inside Saffron mobile banking v4.2 and iOS FaceID fails repeatedly."
+  ],
+  "Fraud Report": [
+    "Received three midnight OTPs and an unknown Rs 18,500 transfer I never initiated—looks like phishing compromise!",
+    "Someone tricked me over a screen-sharing call and drained 42,000 via IMPS, please freeze my account and log cyber dispute.",
+    "mere account se bina meri marzi ke raat 2 baje 9500 nikal gaye, koi link click nahi kiya tha, fraud report register karo",
+    "Two unauthorized international merchant debits appeared while I was asleep; freeze digital channels for cybercrime investigation.",
+    "Suspect SIM swap / credential theft—unknown beneficiary added and balance swept without consent."
+  ],
+  "Branch Service": [
+    "Visited Koramangala branch twice for locker key handover; counter executive was polite and resolved it in 15 mins.",
+    "Token queue at Connaught Place branch moved very slowly today and the teller desk lacked cash-deposit receipts.",
+    "Need to schedule an appointment with the wealth relationship manager at your Pune branch this Friday.",
+    "kal branch gaya tha passbook print karwane par printer kharab tha aur staff ne sahi se guide nahi kiya",
+    "Complimenting Ms. Kavita at the Chandigarh branch desk who patiently helped my senior citizen parents open an FD."
+  ],
+  "Loan Query": [
+    "Applied for a home renovation mortgage ten days back; sanction letter hasn't arrived and ROI slab looks higher than quoted.",
+    "Need a part-prepayment quote and updated amortization schedule for my active personal loan ending 8821.",
+    "mera car loan approve hua ya nahi abhi tak status underwriting me hi atka hai, disbursement kab tak hoga",
+    "Requesting NOC and foreclosure balance statement since my education loan final installment cleared last Friday.",
+    "Want to shift my floating home loan EMI date from 5th to 10th of the month after salary cycle change."
+  ],
+  "Account Statement": [
+    "Need a digitally stamped 6-month savings passbook PDF from April to September for Schengen visa embassy submission.",
+    "Monthly PDF ledger attachment in email asks for a password and rejects my DOB format—please resend unencrypted or guide.",
+    "pichle ek saal ka bank statement chahiye ITR filing ke liye, net banking me sirf 3 mahine ka dikha raha hai",
+    "Can you email the consolidated interest & transaction statement for FY25-26 to my registered address?",
+    "Unable to export CSV/PDF transaction history older than 90 days for business audit reconciliation."
+  ],
+  "Charges Reversal": [
+    "Why did the system deduct Rs 590 as SMS alert and AMB shortfall penalty when I maintain a salary account?",
+    "Waive the late fee and annual maintenance charge billed this cycle—my relationship tier includes zero AMC.",
+    "minimum balance na rakhne par 750 rupaye kaat liye jabki mera zero balance salary account tha, paisa wapas karo",
+    "Billed Rs 250 cheque bounce fee due to an internal clearing delay on the bank's side—requesting reversal.",
+    "Charged Rs 118 debit card issuance fee twice in the same quarter; please credit back the duplicate fee."
+  ],
+  "ATM - Cash Not Dispensed": [
+    "Stood at the MG Road ATM, machine counted the notes loudly and showed hardware error—no cash came out but 5000 debited.",
+    "ATM screen rebooted mid-dispense without handing out any currency notes, yet receipt printed partial debit.",
+    "atm se 3000 nikaal raha tha machine ne paise nahi diye aur account se paise katne ka msg aa gaya",
+    "Withdraw attempt at airport kiosk timed out at cash shutter; cash never arrived though balance dropped by Rs 10,000.",
+    "Shutter stayed closed on SBI/partner ATM after PIN entry—balance deducted without physical cash payout."
+  ],
+  "PAN/TDS": [
+    "20% TDS got deducted on my fixed deposit quarterly interest even though my PAN is already linked and Form 15G submitted.",
+    "Form 26AS doesn't reflect the Rs 1,450 TDS you deducted on recurring deposit maturity—please issue Form 16A.",
+    "fd ke interest par double tax kaat liya aapne, mera pan card aur 15H pehle se submit hai refund kab aayega",
+    "Need to link my updated Aadhaar-seeded PAN card so higher TDS withholding stops before next interest payout.",
+    "Downloaded quarterly TDS certificate but bank TAN details mismatch on the TRACES tax credit portal."
+  ],
+  "Credit Card - Dispute": [
+    "Hotel billed my credit card twice for the same room booking—merchant refused refund so raising a chargeback dispute.",
+    "My Mastercard statement shows an extra Rs 3,200 tip surcharge I never signed for on the restaurant POS slip.",
+    "credit card bill me double charge dikh raha hai ek flight ticket ka, ek transaction reverse karwana hai merchant se",
+    "Returned defective electronics order to vendor 15 days ago yet the EMI conversion still appears on my monthly card bill.",
+    "Disputing dynamic currency conversion markup and cancelled subscription auto-renewal on my corporate credit card."
+  ],
+  "Cheque Book": [
+    "Ordered a 50-leaf CTS-2010 personalized cheque book two weeks ago; courier tracking still says manifest created.",
+    "Out of cheque leaves for rent payments—please dispatch a fresh cheque book to my communication address.",
+    "nayi checkbook order kiye 12 din ho gaye abhi tak ghar nahi pahunchi aur purani khatam hone wali hai",
+    "Delivered cheque book came with a torn cover and misspelled company name; kindly reissue a replacement book.",
+    "Where do I track dispatch status for the cheque book request raised via mobile banking on Monday?"
+  ],
+  "Dormant Account": [
+    "Haven't operated this old savings account since 2022 and now transfers fail saying account status is dormant/inoperative.",
+    "Tried receiving a dividend into my secondary account but it bounced because the account turned inactive after 24 months.",
+    "mera purana khata 2 saal se band pada hai usko dubara chalu karwana hai, kya document lagega",
+    "Need steps to reactivate my dormant joint account without visiting the home branch since I live in another city.",
+    "System marked my secondary savings account as inoperative; submitted fresh transaction and KYC to re-enable debit."
+  ],
+  "Nominee Update": [
+    "Recently got married and want to replace my mother with my spouse as sole nominee on all savings and FD accounts.",
+    "My passbook shows nominee status as 'Not Registered'—how do I add my daughter with 100% share online?",
+    "account me nominee ka naam badalna hai aur relation daughter ki jagah wife update karwana hai",
+    "Need to split nominee allocation 50/50 between my two children on the senior citizen term deposit.",
+    "Made a spelling mistake in my nominee's surname during onboarding; please rectify DA-1 nominee registration."
+  ],
+  "NRI/FATCA": [
+    "Moved to Toronto on a work permit—do I need to reclassify my resident savings account into NRO and submit FATCA CRS?",
+    "Receiving US 1099-NEC consulting remittances into NRE account; please verify FEMA/FATCA W-8BEN tax residency declaration.",
+    "abroad shift ho gaya hoon nri status update aur fatca declaration form kaise submit karun online",
+    "NRE repatriable FD maturity proceeds need wire transfer to my UK bank after checking overseas TIN compliance.",
+    "Portal blocked mutual fund purchase saying 'Non-Resident Indian FATCA self-declaration missing for USA/Canada'."
+  ]
+}
