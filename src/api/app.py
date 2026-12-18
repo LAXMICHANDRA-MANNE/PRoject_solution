@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from config.settings import settings
 from src.ai import AIGuardrailError, BFSIReadOnlyAIBot, LLMConfigurationError
+from src.analytics.ticket_service import TicketAnalyticsService
 from src.api.auth import (
     create_access_token,
     create_refresh_token,
@@ -19,6 +20,7 @@ from src.api.auth import (
     get_current_user,
     require_admin,
 )
+from src.api.tickets_router import router as tickets_router
 from src.api.user_store import UserAccount, UserStore
 from src.audit.logger import AuditEntry, AuditLogger
 from src.db.checksum import compute_database_snapshot
@@ -136,6 +138,7 @@ class AppState:
         self.user_store = UserStore()
         self.connections_registry = CompanyConnectionRegistry()
         self.job_runner = EquivalenceJobRunner()
+        self.ticket_analytics = TicketAnalyticsService()
         self.last_scan_report: Optional[ScanReport] = None
 
     def get_connector(
@@ -815,6 +818,7 @@ def create_app() -> FastAPI:
             if payload.connection_id and connector is not None:
                 connector.close()
 
+    app.include_router(tickets_router)
     return app
 
 

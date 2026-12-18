@@ -48,6 +48,18 @@ TAG_OVERRIDES_PATH = Path(
 ROLE_POLICIES_PATH = Path(
     os.getenv("ROLE_POLICIES_PATH", str(AUDIT_DATA_DIR / "role_policies.json"))
 )
+TICKET_ARTIFACTS_DIR = Path(
+    os.getenv("TICKET_ARTIFACTS_DIR", str(PROJECT_ROOT / "analytics" / "artifacts"))
+)
+TICKET_MODEL_PATH = Path(
+    os.getenv("TICKET_MODEL_PATH", str(TICKET_ARTIFACTS_DIR / "ticket_category.joblib"))
+)
+TICKET_METRICS_PATH = Path(
+    os.getenv("TICKET_METRICS_PATH", str(TICKET_ARTIFACTS_DIR / "ticket_category_metrics.json"))
+)
+TICKET_EXAMPLES_PATH = Path(
+    os.getenv("TICKET_EXAMPLES_PATH", str(PROJECT_ROOT / "analytics" / "category_examples.json"))
+)
 DEV_SECRETS_PATH = AUDIT_DATA_DIR / ".dev_secrets.json"
 
 

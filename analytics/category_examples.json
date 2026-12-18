@@ -1,0 +1,19 @@
+{
+  "UPI - Failed Transaction": ["My UPI payment failed but money was debited", "The UPI transfer did not go through", "Please check my failed UPI transaction", "My UPI payment is stuck"],
+  "KYC - Update": ["I need to update my KYC documents", "How can I complete my KYC verification", "My KYC status needs updating", "Please verify my new identity documents"],
+  "Contact Update": ["I want to change my registered mobile number", "Please update my email address", "How do I change my contact details", "My registered phone number needs updating"],
+  "Card - Lost/Stolen": ["I lost my debit card", "My bank card was stolen", "I need a replacement for my lost card", "Please help with a stolen credit card"],
+  "Net Banking/App": ["The banking app keeps crashing", "I cannot open internet banking", "The mobile banking app is not working", "My net banking page will not load"],
+  "Fraud Report": ["I want to report a fraudulent transaction", "I noticed an unauthorized payment", "Please investigate an unknown debit", "Someone made a payment without my permission"],
+  "Branch Service": ["I need help with service at my branch", "The branch staff could not assist me", "How can I book a branch appointment", "I have a complaint about branch service"],
+  "Loan Query": ["I need an update on my loan application", "My business loan application is still pending", "I want to apply for a personal loan", "Please explain the status of my home loan"],
+  "Account Statement": ["Please send my account statement", "I need a bank statement for last month", "How can I download my account statement", "I cannot find my monthly statement"],
+  "Charges Reversal": ["Please reverse the service charge", "I was charged a fee incorrectly", "Can you refund this bank charge", "I want a reversal of the penalty fee"],
+  "ATM - Cash Not Dispensed": ["The ATM debited me but gave no cash", "Cash did not come out of the ATM", "My ATM withdrawal failed without dispensing cash", "The machine deducted money but dispensed nothing"],
+  "PAN/TDS": ["I need to update my PAN for TDS", "How can I get my TDS certificate", "Please check the tax deducted from my interest", "My PAN is missing on the tax record"],
+  "Credit Card - Dispute": ["I want to dispute a credit card charge", "There is a billing error on my credit card", "Please review this disputed card purchase", "I disagree with a transaction on my credit card bill"],
+  "Cheque Book": ["I want to request a new cheque book", "My cheque book has not arrived", "How do I order a cheque book", "Please issue a replacement cheque book"],
+  "Dormant Account": ["My account is dormant", "How can I reactivate my inactive account", "Please help reopen my dormant bank account", "My account was marked dormant"],
+  "Nominee Update": ["I want to change my nominee", "Please add a nominee to my account", "How do I update the nominee name", "I need to remove the existing nominee"],
+  "NRI/FATCA": ["I need help with my NRI account", "How do I submit my FATCA declaration", "Please update my non resident account details", "I have a question about FATCA forms"]
+}
