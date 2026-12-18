@@ -126,3 +126,38 @@ def test_streamlit_ticket_analytics_and_roadmap_interactions() -> None:
     tab_ctrl.set_value("Model evaluation").run()
     assert not at.exception
     assert len(at.echarts_chart) >= 1
+
+
+def test_streamlit_query_console_supports_registered_company_db(tmp_path: Path, monkeypatch) -> None:
+    from src.db.connections_registry import CompanyConnectionRegistry
+
+    isolated_reg = CompanyConnectionRegistry(db_path=tmp_path / "conns.db")
+    conn = isolated_reg.register_connection(
+        name="External Company Replica",
+        backend="sqlite",
+        dsn=f"sqlite:///{PROJECT_ROOT / 'data' / 'saffron_bank.db'}",
+        created_by="admin_anita",
+    )
+    import ui.shared as ui_shared
+
+    orig_stores = ui_shared.get_embedded_stores()
+    monkeypatch.setattr(
+        ui_shared,
+        "get_embedded_stores",
+        lambda: {**orig_stores, "connections_registry": isolated_reg},
+    )
+
+    at = AppTest.from_file(str(PROJECT_ROOT / "streamlit_app.py"), default_timeout=15).run()
+    _login_app(at, "admin_anita")
+    at.switch_page(str(PROJECT_ROOT / "ui" / "app_pages" / "query_console.py")).run()
+    assert not at.exception
+
+    target_sel = at.selectbox(key="qc_target_connection")
+    assert "External Company Replica (sqlite)" in target_sel.options
+    target_sel.select("External Company Replica (sqlite)").run()
+    assert not at.exception
+
+    at.button(key="run_query_btn").click().run()
+    assert not at.exception
+    assert not at.error
+    assert len(at.dataframe) >= 1

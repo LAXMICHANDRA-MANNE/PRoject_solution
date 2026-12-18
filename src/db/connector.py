@@ -110,13 +110,25 @@ class DatabaseConnector:
             engine = create_engine(
                 self.db_url,
                 pool_pre_ping=True,
+                pool_size=5,
+                max_overflow=5,
+                pool_recycle=300,
+                pool_timeout=10,
                 connect_args={"options": "-c default_transaction_read_only=on"},
                 future=True,
             )
             return engine
 
         # MySQL read-only session setup
-        engine = create_engine(self.db_url, pool_pre_ping=True, future=True)
+        engine = create_engine(
+            self.db_url,
+            pool_pre_ping=True,
+            pool_size=5,
+            max_overflow=5,
+            pool_recycle=300,
+            pool_timeout=10,
+            future=True,
+        )
 
         @event.listens_for(engine, "connect")
         def _configure_mysql(dbapi_conn: Any, _record: Any) -> None:

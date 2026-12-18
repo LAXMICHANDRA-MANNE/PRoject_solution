@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import os
 import sys
 from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 import requests
 import streamlit as st
@@ -374,25 +375,29 @@ def execute_masked_query(
     if user is None:
         raise MaskingEngineError("Authentication required.", code="AUTH_REQUIRED")
 
-    services, _, is_live_target = init_backend_services(backend, resolve_secret_db_url(backend))
-    if services is None:
-        raise RuntimeError("Database backend is unavailable.")
-
-    audit_logger: AuditLogger = services["audit_logger"]
     now_iso = datetime.now(timezone.utc).isoformat()
-    connector: DatabaseConnector = (
-        services["connections_registry"].build_connector(connection_id)
-        if connection_id
-        else services["connector"]
-    )
+    if connection_id:
+        stores = get_embedded_stores()
+        audit_logger: AuditLogger = stores["audit_logger"]
+        connector = stores["connections_registry"].build_connector(connection_id)
+        services = None
+        is_live_target = True
+    else:
+        services, _, is_live_target = init_backend_services(backend, resolve_secret_db_url(backend))
+        if services is None:
+            raise RuntimeError("Database backend is unavailable.")
+        audit_logger = services["audit_logger"]
+        connector = services["connector"]
+
     try:
         if connection_id:
-            rep = services["scanner"].scan_database(connector)
+            rep = PIIScanner().scan_database(connector)
             pe = PolicyEngine()
             pe.load_scan_tags(rep.to_tag_map())
             engine = MaskingEngine(connector=connector, policy_engine=pe)
             effective_live = True
         else:
+            assert services is not None
             engine = MaskingEngine(connector=connector, policy_engine=services["policy_engine"])
             effective_live = is_live_target
 
@@ -467,23 +472,93 @@ def execute_masked_query(
             connector.close()
 
 
-def fetch_scan_report(force_rescan: bool = False) -> Dict[str, Any]:
+def fetch_registered_connections_ui() -> List[Dict[str, Any]]:
+    """Return registered company DB connections when accessible to the active user."""
+    user = get_current_authenticated_user()
+    if user is None or user.role != "Admin":
+        return []
+    use_api = bool(st.session_state.get("use_api", False))
+    api_url = st.session_state.get("api_url", settings.api_base_url)
+    try:
+        if use_api:
+            return api_request(
+                api_url, st.session_state["auth_token"], "GET", "/admin/connections"
+            ).get("connections", [])
+        return [c.to_dict() for c in get_embedded_stores()["connections_registry"].list_connections()]
+    except Exception:
+        return []
+
+
+def render_target_db_selector(key: str) -> Optional[str]:
+    """Render a Target database selector when Admin has registered external company DBs."""
+    conns = fetch_registered_connections_ui()
+    if not conns:
+        return None
+    conn_options = ["(Workspace Default DB)"] + [c["conn_id"] for c in conns]
+    conn_labels = {c["conn_id"]: f"{c['name']} ({c['backend']})" for c in conns}
+    chosen_target = st.selectbox(
+        "Target database",
+        options=conn_options,
+        format_func=lambda val: conn_labels.get(val, val),
+        key=key,
+    )
+    return None if chosen_target == "(Workspace Default DB)" else chosen_target
+
+
+@contextmanager
+def _embedded_target(
+    backend: str,
+    connection_id: Optional[str] = None,
+) -> Iterator[Tuple[DatabaseConnector, PolicyEngine]]:
+    """Yield (connector, policy_engine) for default workspace DB or a registered company DB."""
+    if connection_id:
+        stores = get_embedded_stores()
+        connector = stores["connections_registry"].build_connector(connection_id)
+        try:
+            report = PIIScanner().scan_database(connector)
+            pe = PolicyEngine()
+            pe.load_scan_tags(report.to_tag_map())
+            yield connector, pe
+        finally:
+            connector.close()
+        return
+
+    services, _, _ = init_backend_services(backend, resolve_secret_db_url(backend))
+    assert services is not None
+    yield services["connector"], services["policy_engine"]
+
+
+def fetch_scan_report(
+    force_rescan: bool = False,
+    connection_id: Optional[str] = None,
+) -> Dict[str, Any]:
     backend = st.session_state.get("selected_backend", "sqlite")
     use_api = bool(st.session_state.get("use_api", False))
     api_url = st.session_state.get("api_url", settings.api_base_url)
+    target_key = connection_id or backend
 
     if use_api:
         cached = st.session_state.get("api_scan_report")
-        if force_rescan or not cached or cached.get("backend") != backend:
+        if force_rescan or not cached or cached.get("_target_key") != target_key:
             cached = api_request(
                 api_url,
                 st.session_state["auth_token"],
                 "POST",
                 "/scan",
-                json={"backend": backend},
+                json={"backend": backend, "connection_id": connection_id},
             )
+            cached["_target_key"] = target_key
             st.session_state["api_scan_report"] = cached
         return cached
+
+    if connection_id:
+        stores = get_embedded_stores()
+        connector = stores["connections_registry"].build_connector(connection_id)
+        try:
+            report = PIIScanner().scan_database(connector)
+            return report.to_dict()
+        finally:
+            connector.close()
 
     services, _, _ = init_backend_services(backend, resolve_secret_db_url(backend))
     assert services is not None
@@ -695,6 +770,7 @@ def fetch_ticket_trends_ui(
     status: Optional[str] = None,
     category: Optional[str] = None,
     bucket: str = "month",
+    connection_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Fetch RBAC-safe support ticket volume and resolution trends."""
     backend = st.session_state.get("selected_backend", "sqlite")
@@ -702,6 +778,8 @@ def fetch_ticket_trends_ui(
     api_url = st.session_state.get("api_url", settings.api_base_url)
     if use_api:
         params: Dict[str, Any] = {"backend": backend, "bucket": bucket}
+        if connection_id:
+            params["connection_id"] = connection_id
         if channel:
             params["channel"] = channel
         if priority:
@@ -721,19 +799,18 @@ def fetch_ticket_trends_ui(
     user = get_current_authenticated_user()
     if user is None:
         raise MaskingEngineError("Authentication required.", code="AUTH_REQUIRED")
-    services, _, _ = init_backend_services(backend, resolve_secret_db_url(backend))
-    assert services is not None
     svc: TicketAnalyticsService = get_embedded_stores()["ticket_analytics"]
-    return svc.summarize_trends(
-        services["connector"],
-        services["policy_engine"],
-        role=user.role,
-        channel=channel,
-        priority=priority,
-        status=status,
-        category=category,
-        bucket=bucket,
-    )
+    with _embedded_target(backend, connection_id) as (connector, policy_engine):
+        return svc.summarize_trends(
+            connector,
+            policy_engine,
+            role=user.role,
+            channel=channel,
+            priority=priority,
+            status=status,
+            category=category,
+            bucket=bucket,
+        )
 
 
 def fetch_recent_tickets_ui(
@@ -743,6 +820,7 @@ def fetch_recent_tickets_ui(
     category: Optional[str] = None,
     priority: Optional[str] = None,
     channel: Optional[str] = None,
+    connection_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Fetch RBAC-masked recent tickets enriched with predicted category and sentiment."""
     backend = st.session_state.get("selected_backend", "sqlite")
@@ -750,6 +828,8 @@ def fetch_recent_tickets_ui(
     api_url = st.session_state.get("api_url", settings.api_base_url)
     if use_api:
         params: Dict[str, Any] = {"backend": backend, "limit": limit}
+        if connection_id:
+            params["connection_id"] = connection_id
         if status:
             params["status"] = status
         if category:
@@ -769,19 +849,18 @@ def fetch_recent_tickets_ui(
     user = get_current_authenticated_user()
     if user is None:
         raise MaskingEngineError("Authentication required.", code="AUTH_REQUIRED")
-    services, _, _ = init_backend_services(backend, resolve_secret_db_url(backend))
-    assert services is not None
     svc: TicketAnalyticsService = get_embedded_stores()["ticket_analytics"]
-    return svc.get_recent_tickets_enriched(
-        services["connector"],
-        services["policy_engine"],
-        role=user.role,
-        limit=limit,
-        status=status,
-        category=category,
-        priority=priority,
-        channel=channel,
-    )
+    with _embedded_target(backend, connection_id) as (connector, policy_engine):
+        return svc.get_recent_tickets_enriched(
+            connector,
+            policy_engine,
+            role=user.role,
+            limit=limit,
+            status=status,
+            category=category,
+            priority=priority,
+            channel=channel,
+        )
 
 
 def fetch_ticket_report_ui(
@@ -792,6 +871,7 @@ def fetch_ticket_report_ui(
     category: Optional[str] = None,
     bucket: str = "month",
     sample_limit: int = 15,
+    connection_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Generate combined ticket analytics report (JSON, Markdown, CSV)."""
     backend = st.session_state.get("selected_backend", "sqlite")
@@ -804,6 +884,8 @@ def fetch_ticket_report_ui(
             "sample_limit": sample_limit,
             "format": "json",
         }
+        if connection_id:
+            params["connection_id"] = connection_id
         if channel:
             params["channel"] = channel
         if priority:
@@ -823,20 +905,19 @@ def fetch_ticket_report_ui(
         user = get_current_authenticated_user()
         if user is None:
             raise MaskingEngineError("Authentication required.", code="AUTH_REQUIRED")
-        services, _, _ = init_backend_services(backend, resolve_secret_db_url(backend))
-        assert services is not None
         svc: TicketAnalyticsService = get_embedded_stores()["ticket_analytics"]
-        report = svc.generate_report(
-            services["connector"],
-            services["policy_engine"],
-            role=user.role,
-            channel=channel,
-            priority=priority,
-            status=status,
-            category=category,
-            bucket=bucket,
-            sample_limit=sample_limit,
-        )
+        with _embedded_target(backend, connection_id) as (connector, policy_engine):
+            report = svc.generate_report(
+                connector,
+                policy_engine,
+                role=user.role,
+                channel=channel,
+                priority=priority,
+                status=status,
+                category=category,
+                bucket=bucket,
+                sample_limit=sample_limit,
+            )
 
     return {
         "report": report,

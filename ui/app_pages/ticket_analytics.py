@@ -12,6 +12,7 @@ from ui.shared import (
     fetch_ticket_trends_ui,
     get_current_authenticated_user,
     predict_ticket_category_ui,
+    render_target_db_selector,
 )
 
 user = get_current_authenticated_user()
@@ -22,6 +23,8 @@ st.caption(
     "TF-IDF + Logistic Regression category predictions with inline PII scrubbing, "
     "RBAC-protected trend summaries, masked triage, and downloadable reports."
 )
+
+selected_conn_id = render_target_db_selector("tkt_target_connection")
 
 tab_view = st.segmented_control(
     "Ticket analytics section",
@@ -114,6 +117,7 @@ elif tab_view == "Trends & reporting":
         priority=None if priority_filter == "All" else priority_filter,
         status=None if status_filter == "All" else status_filter,
         bucket=bucket,
+        connection_id=selected_conn_id,
     )
 
     res_hours = trends["resolution_time_hours"]
@@ -175,6 +179,7 @@ elif tab_view == "Trends & reporting":
             priority=None if priority_filter == "All" else priority_filter,
             status=None if status_filter == "All" else status_filter,
             bucket=bucket,
+            connection_id=selected_conn_id,
         )
         dl1, dl2 = st.columns(2)
         dl1.download_button(
@@ -208,6 +213,7 @@ elif tab_view == "Masked triage":
     triage = fetch_recent_tickets_ui(
         limit=int(t_limit),
         status=None if t_status == "All" else t_status,
+        connection_id=selected_conn_id,
     )
     with st.grid(3):
         st.metric("Masked tickets loaded", triage["count"], border=True, height="stretch")

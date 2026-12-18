@@ -11,6 +11,7 @@ from ui.shared import (
     execute_masked_query,
     fetch_scan_report,
     get_current_authenticated_user,
+    render_target_db_selector,
 )
 
 user = get_current_authenticated_user()
@@ -22,7 +23,8 @@ st.caption(
     "<50ms AST validation and dynamic masking proxy."
 )
 
-scan_data = fetch_scan_report()
+selected_conn_id = render_target_db_selector("qc_target_connection")
+scan_data = fetch_scan_report(connection_id=selected_conn_id)
 findings_df = pd.DataFrame(scan_data.get("findings", []))
 
 # Global search & quick filter toolbar
@@ -118,7 +120,11 @@ if st.button(
     key="run_query_btn",
 ):
     try:
-        res = execute_masked_query(sql=sql_input, purpose=purpose_input)
+        res = execute_masked_query(
+            sql=sql_input,
+            purpose=purpose_input,
+            connection_id=selected_conn_id,
+        )
         st.session_state["last_query_result"] = res
     except MaskingEngineError as exc:
         st.error(f"Query blocked [{exc.code}]: {exc}", title="Policy violation")

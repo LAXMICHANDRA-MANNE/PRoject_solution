@@ -456,9 +456,17 @@ class TicketAnalyticsService:
             end_dt = end_dt.replace(hour=23, minute=59, second=59, microsecond=999999)
 
         engine = MaskingEngine(connector=connector, policy_engine=policy_engine)
+        date_clauses: List[str] = []
+        if start_dt is not None:
+            # Space separator is <= 'T' in ASCII (safe lower bound for SQLite & native TIMESTAMP in Postgres/MySQL)
+            date_clauses.append(f"created_ts >= '{start_dt.strftime('%Y-%m-%d %H:%M:%S')}'")
+        if end_dt is not None:
+            sep = "T" if connector.backend == "sqlite" else " "
+            date_clauses.append(f"created_ts <= '{end_dt.strftime(f'%Y-%m-%d{sep}%H:%M:%S')}'")
+        where_sql = f" WHERE {' AND '.join(date_clauses)}" if date_clauses else ""
         sql = (
             "SELECT ticket_id, created_ts, channel, category, priority, status, resolved_ts "
-            f"FROM support_tickets LIMIT {int(max_rows)}"
+            f"FROM support_tickets{where_sql} ORDER BY created_ts DESC LIMIT {int(max_rows)}"
         )
         res = engine.execute_query(sql=sql, role=role)
 
