@@ -110,8 +110,14 @@ def _build_distribution(counts: Counter[str], total: int) -> List[Dict[str, Any]
     ]
 
 
-def _quote_sql_literal(value: str) -> str:
-    return "'" + value.replace("'", "''") + "'"
+def _safe_csv_cell(value: Any) -> Any:
+    """Neutralize spreadsheet formula prefixes to prevent CSV injection (CWE-1236)."""
+    if value is None or isinstance(value, (int, float)):
+        return value
+    text = str(value)
+    if text and text[0] in {"=", "+", "-", "@", "\t", "\r"}:
+        return "'" + text
+    return text
 
 
 class TicketAnalyticsService:
@@ -629,27 +635,37 @@ class TicketAnalyticsService:
         channel: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Fetch masked support tickets and enrich them with predicted categories and sentiment."""
-        clauses: List[str] = []
-        if status and status.strip():
-            clauses.append(f"UPPER(status) = {_quote_sql_literal(status.strip().upper())}")
-        if category and category.strip():
-            clauses.append(f"category = {_quote_sql_literal(category.strip())}")
-        if priority and priority.strip():
-            clauses.append(f"UPPER(priority) = {_quote_sql_literal(priority.strip().upper())}")
-        if channel and channel.strip():
-            clauses.append(f"channel = {_quote_sql_literal(channel.strip())}")
-
-        where_sql = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        has_filters = any(
+            val and val.strip() for val in (status, category, priority, channel)
+        )
+        fetch_limit = 20000 if has_filters else int(limit)
         sql = (
             "SELECT ticket_id, customer_id, created_ts, channel, category, priority, "
-            f"status, ticket_text, notes FROM support_tickets{where_sql} "
-            f"ORDER BY created_ts DESC LIMIT {int(limit)}"
+            "status, ticket_text, notes FROM support_tickets "
+            f"ORDER BY created_ts DESC LIMIT {fetch_limit}"
         )
 
         engine = MaskingEngine(connector=connector, policy_engine=policy_engine)
         res = engine.execute_query(sql=sql, role=role)
 
-        rows = res.rows
+        status_f = status.strip().casefold() if status and status.strip() else None
+        category_f = category.strip().casefold() if category and category.strip() else None
+        priority_f = priority.strip().casefold() if priority and priority.strip() else None
+        channel_f = channel.strip().casefold() if channel and channel.strip() else None
+
+        rows: List[Dict[str, Any]] = []
+        for row in res.rows:
+            if status_f and str(row.get("status") or "").strip().casefold() != status_f:
+                continue
+            if category_f and str(row.get("category") or "").strip().casefold() != category_f:
+                continue
+            if priority_f and str(row.get("priority") or "").strip().casefold() != priority_f:
+                continue
+            if channel_f and str(row.get("channel") or "").strip().casefold() != channel_f:
+                continue
+            rows.append(row)
+            if len(rows) >= int(limit):
+                break
         if not rows:
             return {
                 "backend": res.backend,
@@ -852,23 +868,23 @@ def format_report_csv(report: Dict[str, Any]) -> str:
 
     trends = report["trends"]
     for item in trends["by_category"]:
-        writer.writerow(["category", item["name"], item["count"], item["share_pct"], "", "", ""])
+        writer.writerow(["category", _safe_csv_cell(item["name"]), item["count"], item["share_pct"], "", "", ""])
     for item in trends["by_channel"]:
-        writer.writerow(["channel", item["name"], item["count"], item["share_pct"], "", "", ""])
+        writer.writerow(["channel", _safe_csv_cell(item["name"]), item["count"], item["share_pct"], "", "", ""])
     for item in trends["by_priority"]:
-        writer.writerow(["priority", item["name"], item["count"], item["share_pct"], "", "", ""])
+        writer.writerow(["priority", _safe_csv_cell(item["name"]), item["count"], item["share_pct"], "", "", ""])
     for item in trends["by_status"]:
-        writer.writerow(["status", item["name"], item["count"], item["share_pct"], "", "", ""])
+        writer.writerow(["status", _safe_csv_cell(item["name"]), item["count"], item["share_pct"], "", "", ""])
     for row in trends["time_series"]:
         writer.writerow(
             [
                 "time_series",
-                row["period"],
+                _safe_csv_cell(row["period"]),
                 row["total"],
                 "",
                 row["open_or_in_progress"],
                 row["closed_or_resolved"],
-                row["top_category"] or "",
+                _safe_csv_cell(row["top_category"] or ""),
             ]
         )
     return output.getvalue()

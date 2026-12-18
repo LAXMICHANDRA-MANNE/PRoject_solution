@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import os
+import time
+from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from datetime import datetime, timezone
-from typing import Any, AsyncIterator, Dict, List, Optional
+from typing import Any, AsyncIterator, Deque, Dict, List, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from config.settings import settings
@@ -35,25 +39,25 @@ from src.scanner.detector import PIIScanner, ScanReport
 
 
 class LoginRequest(BaseModel):
-    username: str = Field(..., description="Authenticated employee username")
-    password: str = Field(..., min_length=1, description="User credential")
-    purpose: str = Field(default="", description="Optional session purpose / justification")
+    username: str = Field(..., min_length=1, max_length=64, description="Authenticated employee username")
+    password: str = Field(..., min_length=1, max_length=256, description="User credential")
+    purpose: str = Field(default="", max_length=256, description="Optional session purpose / justification")
 
 
 class RefreshRequest(BaseModel):
-    refresh_token: str = Field(..., min_length=10)
+    refresh_token: str = Field(..., min_length=10, max_length=4096)
 
 
 class CreateUserRequest(BaseModel):
-    username: str = Field(..., min_length=2, max_length=64)
+    username: str = Field(..., min_length=2, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
     display_name: str = Field(..., min_length=2, max_length=120)
-    email: str = Field(default="")
-    password: str = Field(..., min_length=8)
-    role: str = Field(default="Support")
-    department: str = Field(default="Customer Operations")
-    manager_username: Optional[str] = Field(default=None)
+    email: str = Field(default="", max_length=254)
+    password: str = Field(..., min_length=8, max_length=256)
+    role: str = Field(default="Support", min_length=2, max_length=40)
+    department: str = Field(default="Customer Operations", max_length=120)
+    manager_username: Optional[str] = Field(default=None, max_length=64)
     clearance_level: int = Field(default=1, ge=1, le=5)
-    purpose_scope: str = Field(default="Standard BFSI Operations")
+    purpose_scope: str = Field(default="Standard BFSI Operations", max_length=256)
 
 
 class UpdateUserRequest(BaseModel):
@@ -77,21 +81,21 @@ class RolePolicyUpsertRequest(BaseModel):
 
 
 class QueryRequest(BaseModel):
-    sql: str = Field(..., description="Read-only SQL SELECT query")
+    sql: str = Field(..., min_length=1, max_length=20000, description="Read-only SQL SELECT query")
     backend: str = Field(default=settings.default_backend, description="sqlite | postgres | mysql")
-    purpose: str = Field(default="", description="Business justification (Why)")
-    connection_id: Optional[str] = Field(default=None, description="Optional registered company DB ID")
+    purpose: str = Field(default="", max_length=256, description="Business justification (Why)")
+    connection_id: Optional[str] = Field(default=None, max_length=64, description="Optional registered company DB ID")
 
 
 class ScanRequest(BaseModel):
     backend: str = Field(default=settings.default_backend)
-    connection_id: Optional[str] = None
+    connection_id: Optional[str] = Field(default=None, max_length=64)
 
 
 class TagOverrideRequest(BaseModel):
-    table: str
-    column: str
-    tag: str
+    table: str = Field(..., min_length=1, max_length=128)
+    column: str = Field(..., min_length=1, max_length=128)
+    tag: str = Field(..., min_length=1, max_length=64)
 
 
 class ConnectionCreateRequest(BaseModel):
@@ -127,6 +131,44 @@ class SentimentAnalysisRequest(BaseModel):
     limit: int = Field(default=25, ge=1, le=200)
 
 
+class LoginRateLimiter:
+    """Sliding-window failed-login throttle keyed by (client_ip, username)."""
+
+    def __init__(self, max_failures: int = 10, window_seconds: float = 60.0) -> None:
+        self.max_failures = max_failures
+        self.window_seconds = window_seconds
+        self._failures: Dict[str, Deque[float]] = defaultdict(deque)
+
+    def _prune(self, key: str, now: float) -> Deque[float]:
+        bucket = self._failures[key]
+        cutoff = now - self.window_seconds
+        while bucket and bucket[0] < cutoff:
+            bucket.popleft()
+        return bucket
+
+    def is_blocked(self, client_ip: str, username: str) -> bool:
+        key = f"{client_ip}:{username.strip().lower()}"
+        return len(self._prune(key, time.monotonic())) >= self.max_failures
+
+    def record_failure(self, client_ip: str, username: str) -> None:
+        key = f"{client_ip}:{username.strip().lower()}"
+        now = time.monotonic()
+        bucket = self._prune(key, now)
+        bucket.append(now)
+
+    def reset(self, client_ip: str, username: str) -> None:
+        self._failures.pop(f"{client_ip}:{username.strip().lower()}", None)
+
+
+def _allowed_cors_origins() -> List[str]:
+    raw = os.getenv(
+        "CORS_ALLOW_ORIGINS",
+        "http://127.0.0.1:8501,http://localhost:8501",
+    )
+    origins = [origin.strip() for origin in raw.split(",") if origin.strip() and origin.strip() != "*"]
+    return origins or ["http://127.0.0.1:8501"]
+
+
 class AppState:
     """Runtime container holding encrypted auth/DB registries, scanner, policy engine, audit logger, and job runner."""
 
@@ -139,6 +181,7 @@ class AppState:
         self.connections_registry = CompanyConnectionRegistry()
         self.job_runner = EquivalenceJobRunner()
         self.ticket_analytics = TicketAnalyticsService()
+        self.login_limiter = LoginRateLimiter()
         self.last_scan_report: Optional[ScanReport] = None
 
     def get_connector(
@@ -234,9 +277,38 @@ def create_app() -> FastAPI:
     )
     app.state.masking_state = state
 
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=_allowed_cors_origins(),
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type"],
+    )
+
+    @app.middleware("http")
+    async def add_security_headers(request: Request, call_next: Any) -> Any:
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault(
+            "Permissions-Policy", "geolocation=(), microphone=(), camera=()"
+        )
+        if request.url.path not in {"/docs", "/redoc", "/openapi.json"}:
+            response.headers.setdefault(
+                "Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'"
+            )
+        if request.url.path.startswith(("/auth", "/admin", "/query", "/audit", "/analytics")):
+            response.headers.setdefault("Cache-Control", "no-store")
+            response.headers.setdefault("Pragma", "no-cache")
+        return response
+
     @app.get("/health")
     def health(backend: str = Query(default=settings.default_backend)) -> Dict[str, Any]:
-        connector = state.get_connector(backend)
+        try:
+            connector = state.get_connector(backend)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
         connector.ping()
         schema = connector.get_schema()
         return {
@@ -252,8 +324,14 @@ def create_app() -> FastAPI:
     @app.post("/auth/login")
     def auth_login(payload: LoginRequest, request: Request) -> Dict[str, Any]:
         client_ip = request.client.host if request.client else ""
+        if state.login_limiter.is_blocked(client_ip, payload.username):
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many failed login attempts. Please try again later.",
+            )
         user = state.user_store.authenticate(payload.username, payload.password)
         if not user:
+            state.login_limiter.record_failure(client_ip, payload.username)
             _log_user_event(
                 state,
                 user=None,
@@ -272,6 +350,7 @@ def create_app() -> FastAPI:
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid username, password, or inactive account.",
             )
+        state.login_limiter.reset(client_ip, payload.username)
         access_token = create_access_token(user)
         refresh_token = create_refresh_token(user)
         _log_user_event(
@@ -626,7 +705,10 @@ def create_app() -> FastAPI:
         backend: str = Query(default=settings.default_backend),
         _user: UserAccount = Depends(get_current_user),
     ) -> Dict[str, Any]:
-        connector = state.get_connector(backend)
+        try:
+            connector = state.get_connector(backend)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
         snapshot = compute_database_snapshot(connector)
         return snapshot.to_dict()
 
@@ -733,7 +815,10 @@ def create_app() -> FastAPI:
         payload: SentimentAnalysisRequest,
         user: UserAccount = Depends(get_current_user),
     ) -> Dict[str, Any]:
-        connector = state.get_connector(payload.backend)
+        try:
+            connector = state.get_connector(payload.backend)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
         if not state.policy_engine.tag_map:
             state.run_scan(connector.backend)
         engine = MaskingEngine(connector=connector, policy_engine=state.policy_engine)
@@ -741,15 +826,24 @@ def create_app() -> FastAPI:
         exact_table = next((t for t in schema if t.lower() == payload.table_name.lower()), None)
         if not exact_table:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Table not found.")
+        exact_text_col = next(
+            (c.name for c in schema[exact_table].columns if c.name.lower() == payload.text_column.lower()),
+            None,
+        )
+        if not exact_text_col:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Column '{payload.text_column}' does not exist on table '{exact_table}'.",
+            )
         cols = [c.name for c in schema[exact_table].columns[:6]]
-        if payload.text_column not in cols:
-            cols.append(payload.text_column)
+        if exact_text_col not in cols:
+            cols.append(exact_text_col)
         sql = f"SELECT {', '.join(cols)} FROM {exact_table} LIMIT {payload.limit}"
         try:
             res = engine.execute_query(sql=sql, role=user.role)
         except MaskingEngineError as exc:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
-        return analyze_table_sentiment(res.rows, text_column=payload.text_column)
+        return analyze_table_sentiment(res.rows, text_column=exact_text_col)
 
     @app.post("/ai/chat")
     def ai_chat(
@@ -809,11 +903,11 @@ def create_app() -> FastAPI:
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail={"code": "LLM_NOT_CONFIGURED", "message": str(exc)},
             ) from exc
-        except Exception as exc:
+        except Exception:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=str(exc),
-            ) from exc
+                detail="Internal server error while processing AI request.",
+            )
         finally:
             if payload.connection_id and connector is not None:
                 connector.close()

@@ -1,8 +1,9 @@
 """
 Multipage Streamlit entry controller for BFSI-01 Smart Data Masking Platform.
 
-Enforces strict JWT + PBKDF2 authentication everywhere (zero unauthenticated demo fallback),
-scopes navigation by RBAC role, and mounts the right-bottom guardrailed AI Bot dock.
+Enforces strict JWT + PBKDF2 authentication everywhere (zero unauthenticated query fallback),
+provides Light/Dark theme support, Overview/About/Moving-Light Roadmap/Ticket Analytics pages,
+role-scoped navigation, and mounts the right-bottom guardrailed AI Bot dock.
 """
 
 from __future__ import annotations
@@ -20,6 +21,12 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from config.settings import settings
 from ui.components.ai_bot_dock import render_ai_bot_dock
+from ui.components.roadmap import (
+    SQL_PIPELINE_STAGES,
+    render_hero_banner,
+    render_moving_light_roadmap,
+)
+from ui.components.theme_ui import apply_theme_override_if_selected, resolve_active_theme
 from ui.shared import (
     api_available,
     api_request,
@@ -35,19 +42,28 @@ PAGES_DIR = Path(__file__).resolve().parent / "app_pages"
 
 
 def _render_login_gate(use_api: bool, api_url: str) -> None:
-    st.title("Saffron Bank · BFSI-01 Secure Data Masking Gateway", icon=":material/shield_lock:")
-    st.caption(
-        "Sub-50ms AST SQL Masking Proxy · Hierarchical JWT Authentication · "
-        "Zero unauthenticated access"
+    render_hero_banner(
+        eyebrow="Saffron Bank · BFSI-01 Platform",
+        headline="Smart Data Masking & Support Ticket Intelligence",
+        subheadline=(
+            "Role-based dynamic SQL masking, automated PII discovery (F1 1.00), "
+            "inference-attack blocking, and ML ticket triage under 50 ms."
+        ),
+        badges=[
+            "Zero Source DB Mutation",
+            "SQLite · PostgreSQL · MySQL",
+            "PBKDF2 + HS256 JWT",
+            "Light & Dark Mode",
+        ],
     )
 
-    col_left, col_center, col_right = st.columns([1, 1.4, 1])
-    with col_center:
-        with st.container(border=True):
-            st.subheader("Employee sign in")
+    col_form, col_info = st.columns([1.2, 1], vertical_alignment="top")
+    with col_form:
+        with st.container(border=True, height="stretch"):
+            st.subheader("Employee sign in", icon=":material/shield_lock:")
             st.caption(
                 "Sign in with credentials provisioned by your Security Admin. "
-                "Every SQL query and AI prompt is bound to your JWT role."
+                "Every SQL query, ticket prediction, and AI prompt is bound to your JWT role."
             )
             with st.form("site_login_form"):
                 username = st.text_input("Username", placeholder="e.g. admin_anita", key="login_username")
@@ -79,6 +95,25 @@ def _render_login_gate(use_api: bool, api_url: str) -> None:
             mode_txt = "FastAPI + JWT Gateway" if use_api else "Embedded Encrypted Auth + JWT"
             st.caption(f"Auth provider: **{mode_txt}** · PBKDF2-HMAC-SHA256 + HS256 JWT")
 
+    with col_info:
+        with st.container(border=True, height="stretch"):
+            st.subheader("What this platform resolves", icon=":material/verified_user:")
+            st.markdown(":red-badge[P1] **Role-based column isolation** across Admin, Support, and Analyst")
+            st.markdown(":orange-badge[P2] **Hidden & free-text PII** (`col_7`, `pita_nm`, `ticket_text`, `kyc_meta`)")
+            st.markdown(":blue-badge[P3] **Multi-DB parity** across SQLite, PostgreSQL, and MySQL via AST rewriting")
+            st.markdown(":green-badge[ML] **Support ticket classifier** across 17 BFSI categories with PII scrubbing")
+            st.space("stretch")
+            st.caption(
+                "Use the sidebar Appearance control for Light / Dark mode, or open Settings -> Theme."
+            )
+
+    st.subheader("Application pipeline roadmap", icon=":material/route:")
+    render_moving_light_roadmap(
+        stages=SQL_PIPELINE_STAGES,
+        key_prefix="login_roadmap",
+        compact=True,
+    )
+
 
 def render_dashboard() -> None:
     st.set_page_config(layout="wide")
@@ -106,8 +141,22 @@ def render_dashboard() -> None:
         )
         st.session_state["selected_backend"] = backend
 
+        st.segmented_control(
+            "Appearance mode",
+            options=["Auto (Settings)", "Light", "Dark"],
+            default="Auto (Settings)",
+            required=True,
+            key="ui_theme_mode",
+            help="Follows Streamlit Settings -> Appearance in Auto mode, or switches Light/Dark directly.",
+        )
+
+    active_theme = apply_theme_override_if_selected()
+
     user = get_current_authenticated_user()
     if user is None:
+        with st.sidebar:
+            theme_icon = ":material/dark_mode:" if active_theme == "dark" else ":material/light_mode:"
+            st.caption(f"{theme_icon} Active theme: **{active_theme.title()}**")
         _render_login_gate(use_api=use_api, api_url=api_url)
         return
 
@@ -135,7 +184,8 @@ def render_dashboard() -> None:
             if is_live_target
             else f"Embedded JWT ({backend} dialect preview + SQLite)"
         )
-        st.caption(f"Runtime: **{mode_label}**")
+        theme_icon = ":material/dark_mode:" if active_theme == "dark" else ":material/light_mode:"
+        st.caption(f"Runtime: **{mode_label}** · {theme_icon} {active_theme.title()}")
         if st.button("Sign out", icon=":material/logout:", key="sign_out_btn", width="stretch"):
             if use_api and st.session_state.get("auth_token"):
                 try:
@@ -143,9 +193,9 @@ def render_dashboard() -> None:
                 except Exception:
                     pass
             else:
-                # Revoke local JWT jti if present
                 try:
                     from src.api.auth import decode_token_claims
+
                     stores = get_embedded_stores()
                     _, claims = decode_token_claims(
                         st.session_state["auth_token"],
@@ -159,63 +209,101 @@ def render_dashboard() -> None:
             st.rerun()
 
     # Build role-scoped multipage navigation
-    workspace_pages: List[st.Page] = [
-        st.Page(
-            str(PAGES_DIR / "query_console.py"),
-            title="Query console & search",
-            icon=":material/terminal:",
-            help="Search tables and PII tags, then execute read-only SQL through the <50ms masking proxy.",
-        )
-    ]
+    home_page = st.Page(
+        str(PAGES_DIR / "home.py"),
+        title="Home",
+        icon=":material/home:",
+        default=True,
+        help="Executive overview with live KPIs, moving-light pipeline roadmap, and quick workspace links.",
+    )
+    roadmap_page = st.Page(
+        str(PAGES_DIR / "roadmap.py"),
+        title="Live roadmap & flow",
+        icon=":material/route:",
+        help="Interactive moving-light application roadmap and live problem-resolution simulator.",
+    )
+    about_page = st.Page(
+        str(PAGES_DIR / "about.py"),
+        title="About & architecture",
+        icon=":material/info:",
+        help="Problem statement BFSI-01, RBAC masking policy matrix, and measured benchmark snapshot.",
+    )
+    query_page = st.Page(
+        str(PAGES_DIR / "query_console.py"),
+        title="Query console & search",
+        icon=":material/terminal:",
+        help="Search tables and PII tags, then execute read-only SQL through the <50ms masking proxy.",
+    )
+    ticket_page = st.Page(
+        str(PAGES_DIR / "ticket_analytics.py"),
+        title="Ticket analytics & ML",
+        icon=":material/confirmation_number:",
+        help="Predict ticket categories with PII scrubbing, explore trends, and download reports.",
+    )
+
+    nav_pages: Dict[str, st.Page] = {
+        "home": home_page,
+        "roadmap": roadmap_page,
+        "about": about_page,
+        "query_console": query_page,
+        "ticket_analytics": ticket_page,
+    }
+
+    workspace_pages: List[st.Page] = [query_page, ticket_page]
 
     if user.role in ("Support", "Admin"):
-        workspace_pages.append(
-            st.Page(
-                str(PAGES_DIR / "support_pii.py"),
-                title="Support & PII detections",
-                icon=":material/support_agent:",
-                help="Inspect masked accounts, loans, cards, and PII-scrubbed NLP ticket sentiment.",
-            )
+        support_page = st.Page(
+            str(PAGES_DIR / "support_pii.py"),
+            title="Support & PII detections",
+            icon=":material/support_agent:",
+            help="Inspect masked accounts, loans, cards, and PII-scrubbed NLP ticket sentiment.",
         )
+        nav_pages["support_pii"] = support_page
+        workspace_pages.append(support_page)
 
     if user.role in ("Analyst", "Admin"):
-        workspace_pages.append(
-            st.Page(
-                str(PAGES_DIR / "analyst_privacy.py"),
-                title="Analyst insights & privacy lab",
-                icon=":material/analytics:",
-                help="Cohort analytics, contextual NER discovery, k-anonymity, and l-diversity risk lab.",
-            )
+        analyst_page = st.Page(
+            str(PAGES_DIR / "analyst_privacy.py"),
+            title="Analyst insights & privacy lab",
+            icon=":material/analytics:",
+            help="Cohort analytics, contextual NER discovery, k-anonymity, and l-diversity risk lab.",
         )
+        nav_pages["analyst_privacy"] = analyst_page
+        workspace_pages.append(analyst_page)
 
-    nav_sections: Dict[str, List[st.Page]] = {"Workspace": workspace_pages}
+    nav_sections: Dict[str, List[st.Page]] = {
+        "Overview": [home_page, roadmap_page, about_page],
+        "Workspace": workspace_pages,
+    }
 
     if user.role in ("Admin", "Analyst"):
-        nav_sections["Integrations & Jobs"] = [
-            st.Page(
-                str(PAGES_DIR / "company_dbs.py"),
-                title="Company DBs & equivalence jobs",
-                icon=":material/database:",
-                help="Connect encrypted external company databases and run equivalence partitioning jobs.",
-            )
-        ]
+        company_page = st.Page(
+            str(PAGES_DIR / "company_dbs.py"),
+            title="Company DBs & equivalence jobs",
+            icon=":material/database:",
+            help="Connect encrypted external company databases and run equivalence partitioning jobs.",
+        )
+        nav_pages["company_dbs"] = company_page
+        nav_sections["Integrations & Jobs"] = [company_page]
 
     if user.role == "Admin":
-        nav_sections["Admin Governance"] = [
-            st.Page(
-                str(PAGES_DIR / "admin_stats.py"),
-                title="Live statistics & Who/Why/What/When",
-                icon=":material/monitoring:",
-                help="Full-page live platform statistics, SLA telemetry, and hierarchical audit explorer.",
-            ),
-            st.Page(
-                str(PAGES_DIR / "admin_iam.py"),
-                title="Users, hierarchy & RBAC rules",
-                icon=":material/admin_panel_settings:",
-                help="Create employees, manage reporting hierarchy, revoke access, and edit RBAC rules.",
-            ),
-        ]
+        admin_stats_page = st.Page(
+            str(PAGES_DIR / "admin_stats.py"),
+            title="Live statistics & Who/Why/What/When",
+            icon=":material/monitoring:",
+            help="Full-page live platform statistics, SLA telemetry, and hierarchical audit explorer.",
+        )
+        admin_iam_page = st.Page(
+            str(PAGES_DIR / "admin_iam.py"),
+            title="Users, hierarchy & RBAC rules",
+            icon=":material/admin_panel_settings:",
+            help="Create employees, manage reporting hierarchy, revoke access, and edit RBAC rules.",
+        )
+        nav_pages["admin_stats"] = admin_stats_page
+        nav_pages["admin_iam"] = admin_iam_page
+        nav_sections["Admin Governance"] = [admin_stats_page, admin_iam_page]
 
+    st.session_state["nav_pages"] = nav_pages
     page = st.navigation(nav_sections, position="sidebar")
 
     if fallback_notice:

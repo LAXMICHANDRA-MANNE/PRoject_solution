@@ -34,10 +34,25 @@ class CompanyDBConnection:
         return asdict(self)
 
 
+_ALLOWED_DSN_SCHEMES = {
+    "sqlite": {"sqlite"},
+    "postgres": {"postgres", "postgresql", "postgresql+psycopg2", "postgresql+psycopg"},
+    "mysql": {"mysql", "mysql+pymysql"},
+}
+
+
 def _validate_dsn_safety(backend: str, dsn: str) -> None:
     parsed = urlparse(dsn.strip())
-    if not parsed.scheme:
+    scheme = parsed.scheme.lower()
+    if not scheme:
         raise ValueError("Database connection string must include a valid URL scheme.")
+    allowed = _ALLOWED_DSN_SCHEMES.get(backend, set())
+    if scheme not in allowed:
+        raise ValueError(
+            f"DSN scheme '{parsed.scheme}' is not permitted for backend '{backend}'."
+        )
+    if backend in {"postgres", "mysql"} and not parsed.hostname:
+        raise ValueError(f"DSN for '{backend}' must include a target hostname.")
     app_env = os.getenv("APP_ENV", "development").strip().lower()
     if app_env == "production" and backend == "sqlite":
         raise ValueError("Arbitrary SQLite file DSNs are disallowed in production mode.")

@@ -18,6 +18,11 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from config.settings import settings
 from src.ai import AIGuardrailError, BFSIReadOnlyAIBot, LLMConfigurationError
+from src.analytics.ticket_service import (
+    TicketAnalyticsService,
+    format_report_csv,
+    format_report_markdown,
+)
 from src.api.auth import create_access_token, decode_token_claims
 from src.api.user_store import UserAccount, UserStore
 from src.audit.logger import AuditEntry, AuditLogger
@@ -115,6 +120,7 @@ def get_embedded_stores() -> Dict[str, Any]:
         "connections_registry": CompanyConnectionRegistry(),
         "job_runner": EquivalenceJobRunner(),
         "policy_engine": PolicyEngine(),
+        "ticket_analytics": TicketAnalyticsService(),
     }
 
 
@@ -646,3 +652,194 @@ def run_ai_bot_query(
         raise MaskingEngineError(str(exc), code=exc.code) from exc
     except LLMConfigurationError as exc:
         raise RuntimeError(str(exc)) from exc
+
+
+def predict_ticket_category_ui(text: str, top_k: int = 3) -> Dict[str, Any]:
+    """Predict ticket category via FastAPI gateway or embedded TicketAnalyticsService."""
+    use_api = bool(st.session_state.get("use_api", False))
+    api_url = st.session_state.get("api_url", settings.api_base_url)
+    if use_api:
+        return api_request(
+            api_url,
+            st.session_state["auth_token"],
+            "POST",
+            "/analytics/tickets/predict",
+            json={"text": text, "top_k": top_k},
+        )
+    user = get_current_authenticated_user()
+    role = user.role if user else "Support"
+    svc: TicketAnalyticsService = get_embedded_stores()["ticket_analytics"]
+    return svc.predict_category(text, top_k=top_k, role=role)
+
+
+def fetch_ticket_evaluation_ui(include_confusion_matrix: bool = False) -> Dict[str, Any]:
+    """Fetch ticket classifier held-out evaluation metrics."""
+    use_api = bool(st.session_state.get("use_api", False))
+    api_url = st.session_state.get("api_url", settings.api_base_url)
+    if use_api:
+        return api_request(
+            api_url,
+            st.session_state["auth_token"],
+            "GET",
+            "/analytics/tickets/model/evaluation",
+            params={"include_confusion_matrix": include_confusion_matrix},
+        )
+    svc: TicketAnalyticsService = get_embedded_stores()["ticket_analytics"]
+    return svc.get_model_evaluation(include_confusion_matrix=include_confusion_matrix)
+
+
+def fetch_ticket_trends_ui(
+    *,
+    channel: Optional[str] = None,
+    priority: Optional[str] = None,
+    status: Optional[str] = None,
+    category: Optional[str] = None,
+    bucket: str = "month",
+) -> Dict[str, Any]:
+    """Fetch RBAC-safe support ticket volume and resolution trends."""
+    backend = st.session_state.get("selected_backend", "sqlite")
+    use_api = bool(st.session_state.get("use_api", False))
+    api_url = st.session_state.get("api_url", settings.api_base_url)
+    if use_api:
+        params: Dict[str, Any] = {"backend": backend, "bucket": bucket}
+        if channel:
+            params["channel"] = channel
+        if priority:
+            params["priority"] = priority
+        if status:
+            params["status"] = status
+        if category:
+            params["category"] = category
+        return api_request(
+            api_url,
+            st.session_state["auth_token"],
+            "GET",
+            "/analytics/tickets/trends",
+            params=params,
+        )
+
+    user = get_current_authenticated_user()
+    if user is None:
+        raise MaskingEngineError("Authentication required.", code="AUTH_REQUIRED")
+    services, _, _ = init_backend_services(backend, resolve_secret_db_url(backend))
+    assert services is not None
+    svc: TicketAnalyticsService = get_embedded_stores()["ticket_analytics"]
+    return svc.summarize_trends(
+        services["connector"],
+        services["policy_engine"],
+        role=user.role,
+        channel=channel,
+        priority=priority,
+        status=status,
+        category=category,
+        bucket=bucket,
+    )
+
+
+def fetch_recent_tickets_ui(
+    *,
+    limit: int = 20,
+    status: Optional[str] = None,
+    category: Optional[str] = None,
+    priority: Optional[str] = None,
+    channel: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Fetch RBAC-masked recent tickets enriched with predicted category and sentiment."""
+    backend = st.session_state.get("selected_backend", "sqlite")
+    use_api = bool(st.session_state.get("use_api", False))
+    api_url = st.session_state.get("api_url", settings.api_base_url)
+    if use_api:
+        params: Dict[str, Any] = {"backend": backend, "limit": limit}
+        if status:
+            params["status"] = status
+        if category:
+            params["category"] = category
+        if priority:
+            params["priority"] = priority
+        if channel:
+            params["channel"] = channel
+        return api_request(
+            api_url,
+            st.session_state["auth_token"],
+            "GET",
+            "/analytics/tickets/recent",
+            params=params,
+        )
+
+    user = get_current_authenticated_user()
+    if user is None:
+        raise MaskingEngineError("Authentication required.", code="AUTH_REQUIRED")
+    services, _, _ = init_backend_services(backend, resolve_secret_db_url(backend))
+    assert services is not None
+    svc: TicketAnalyticsService = get_embedded_stores()["ticket_analytics"]
+    return svc.get_recent_tickets_enriched(
+        services["connector"],
+        services["policy_engine"],
+        role=user.role,
+        limit=limit,
+        status=status,
+        category=category,
+        priority=priority,
+        channel=channel,
+    )
+
+
+def fetch_ticket_report_ui(
+    *,
+    channel: Optional[str] = None,
+    priority: Optional[str] = None,
+    status: Optional[str] = None,
+    category: Optional[str] = None,
+    bucket: str = "month",
+    sample_limit: int = 15,
+) -> Dict[str, Any]:
+    """Generate combined ticket analytics report (JSON, Markdown, CSV)."""
+    backend = st.session_state.get("selected_backend", "sqlite")
+    use_api = bool(st.session_state.get("use_api", False))
+    api_url = st.session_state.get("api_url", settings.api_base_url)
+    if use_api:
+        params: Dict[str, Any] = {
+            "backend": backend,
+            "bucket": bucket,
+            "sample_limit": sample_limit,
+            "format": "json",
+        }
+        if channel:
+            params["channel"] = channel
+        if priority:
+            params["priority"] = priority
+        if status:
+            params["status"] = status
+        if category:
+            params["category"] = category
+        report = api_request(
+            api_url,
+            st.session_state["auth_token"],
+            "GET",
+            "/analytics/tickets/report",
+            params=params,
+        )
+    else:
+        user = get_current_authenticated_user()
+        if user is None:
+            raise MaskingEngineError("Authentication required.", code="AUTH_REQUIRED")
+        services, _, _ = init_backend_services(backend, resolve_secret_db_url(backend))
+        assert services is not None
+        svc: TicketAnalyticsService = get_embedded_stores()["ticket_analytics"]
+        report = svc.generate_report(
+            services["connector"],
+            services["policy_engine"],
+            role=user.role,
+            channel=channel,
+            priority=priority,
+            status=status,
+            category=category,
+            bucket=bucket,
+            sample_limit=sample_limit,
+        )
+
+    return {
+        "report": report,
+        "markdown": format_report_markdown(report),
+        "csv": format_report_csv(report),
+    }
