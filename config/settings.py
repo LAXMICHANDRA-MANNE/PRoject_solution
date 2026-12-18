@@ -40,25 +40,8 @@ MASKING_POLICY_PATH = Path(
 
 AUDIT_DATA_DIR = Path(os.getenv("AUDIT_DATA_DIR", str(PROJECT_ROOT / "audit_data")))
 AUDIT_DB_PATH = Path(os.getenv("AUDIT_DB_PATH", str(AUDIT_DATA_DIR / "audit.db")))
-AUTH_DB_PATH = Path(os.getenv("AUTH_DB_PATH", str(AUDIT_DATA_DIR / "auth.db")))
-JOBS_DB_PATH = Path(os.getenv("JOBS_DB_PATH", str(AUDIT_DATA_DIR / "jobs.db")))
 TAG_OVERRIDES_PATH = Path(
     os.getenv("TAG_OVERRIDES_PATH", str(AUDIT_DATA_DIR / "tag_overrides.json"))
-)
-ROLE_POLICIES_PATH = Path(
-    os.getenv("ROLE_POLICIES_PATH", str(AUDIT_DATA_DIR / "role_policies.json"))
-)
-TICKET_ARTIFACTS_DIR = Path(
-    os.getenv("TICKET_ARTIFACTS_DIR", str(PROJECT_ROOT / "analytics" / "artifacts"))
-)
-TICKET_MODEL_PATH = Path(
-    os.getenv("TICKET_MODEL_PATH", str(TICKET_ARTIFACTS_DIR / "ticket_category.joblib"))
-)
-TICKET_METRICS_PATH = Path(
-    os.getenv("TICKET_METRICS_PATH", str(TICKET_ARTIFACTS_DIR / "ticket_category_metrics.json"))
-)
-TICKET_EXAMPLES_PATH = Path(
-    os.getenv("TICKET_EXAMPLES_PATH", str(PROJECT_ROOT / "analytics" / "category_examples.json"))
 )
 DEV_SECRETS_PATH = AUDIT_DATA_DIR / ".dev_secrets.json"
 
@@ -123,16 +106,10 @@ class Settings:
     )
     jwt_secret: str = _JWT_SECRET
     jwt_algorithm: str = "HS256"
-    jwt_exp_minutes: int = int(os.getenv("JWT_EXP_MINUTES", "60"))
-    jwt_refresh_exp_minutes: int = int(os.getenv("JWT_REFRESH_EXP_MINUTES", "1440"))
+    jwt_exp_minutes: int = int(os.getenv("JWT_EXP_MINUTES", "480"))
     hmac_key: str = _HMAC_KEY
-    data_encryption_key: str = os.getenv("DATA_ENCRYPTION_KEY", "") or _HMAC_KEY
     demo_user_password: str = os.getenv("DEMO_USER_PASSWORD", "SaffronDemo#2026")
     api_base_url: str = os.getenv("API_BASE_URL", "http://127.0.0.1:8000")
-    llm_provider: str = os.getenv("LLM_PROVIDER", "gemini")
-    llm_model: str = os.getenv("LLM_MODEL", "")
-    gemini_api_key: str = os.getenv("GEMINI_API_KEY", "")
-    openai_api_key: str = os.getenv("OPENAI_API_KEY", "")
 
     def get_db_url(self, backend: str) -> str:
         """Return SQLAlchemy connection URL for the requested database backend."""

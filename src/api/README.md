@@ -16,12 +16,6 @@ Exposes the masking engine over a REST interface with JWT role claims (`Admin`, 
   - `POST /query` — Validates, rewrites, executes masked SQL, and logs audit event
   - `GET /audit` — Fetches recent audit events for authenticated users
   - `GET /integrity` — Computes a source database integrity snapshot
-- **`tickets_router.py`**: FastAPI router mounted under `/analytics/tickets`:
-  - `POST /analytics/tickets/predict` & `POST /analytics/tickets/predict/batch` — PII-scrubbed category prediction
-  - `GET /analytics/tickets/model/evaluation` & `POST /analytics/tickets/model/retrain` — Held-out metrics and Admin-only retraining
-  - `GET /analytics/tickets/trends` — RBAC-compliant volume, backlog, resolution latency, and time-series trends
-  - `GET /analytics/tickets/recent` — Masked recent tickets enriched with predicted category and sentiment
-  - `GET /analytics/tickets/report` — Combined analytics report in `json`, `markdown`, or `csv` format
 
 ## How It Helps & Links to Other Folders
 - Orchestrates [`../scanner/`](../scanner/README.md), [`../policy/`](../policy/README.md), [`../engine/`](../engine/README.md), [`../db/`](../db/README.md), and [`../audit/`](../audit/README.md).

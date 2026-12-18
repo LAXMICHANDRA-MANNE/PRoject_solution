@@ -4,8 +4,6 @@
 Contains evaluator instructions, deployment guidance, and timestamped verification outputs. Use the live SQL case guide during the demo; use the evidence report to check the latest measured claims.
 
 ## Files in This Folder
-- **`TICKET_MODEL_GUIDE.md`**: Plain-language model plan, architecture, results, and instructions for the ticket analytics view.
-- **`SUPPORT_TICKET_ANALYSIS.md`**: Source ticket counts, observed patterns, and a plan for a measured category classifier.
 - **`PROJECT_DOCUMENTATION.md`**: Complete project reference covering architecture, PII discovery, RBAC, API, setup, configuration, every source file and its main functions, tests, and limitations.
 - **`LIVE_SQL_SECURITY_CASES.md`**: Ten tested blocked-query examples with role requirements, plain-language explanations, and a role-based masking comparison.
 - **`EXPLAIN_IT_TO_EVALUATORS.md`**: Project walkthrough, architecture, code explanations, evaluator questions, and demo talk track.

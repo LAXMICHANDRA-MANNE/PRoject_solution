@@ -19,7 +19,6 @@ src/api/ (FastAPI + JWT)
 - [`policy/`](policy/README.md): YAML RBAC loader, manual tag override store, and Deny-by-Default resolver.
 - [`engine/`](engine/README.md): `sqlglot` AST validator, inference guard, dialect-aware masking rewriter, and inline text/JSON scrubber.
 - [`audit/`](audit/README.md): Isolated audit database writer and query telemetry store.
-- [`analytics/`](analytics/README.md): Support ticket category prediction, trend aggregation, model evaluation, and reporting service.
 - [`api/`](api/README.md): FastAPI endpoints and JWT role authentication.
 
 ## Links to Other Folders

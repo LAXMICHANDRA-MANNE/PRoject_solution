@@ -46,7 +46,7 @@ echo "[2/4] Refreshing verification report (docs/VERIFICATION_EVIDENCE.md)..."
 
 # 3. Start FastAPI + JWT gateway in background and wait until /health responds
 echo "[3/4] Starting FastAPI + JWT gateway on http://127.0.0.1:8000 ..."
-.venv/bin/python -m uvicorn src.api.app:app --host 127.0.0.1 --port 8000 >/tmp/saffron_api.log 2>&1 &
+.venv/bin/uvicorn src.api.app:app --host 127.0.0.1 --port 8000 >/tmp/saffron_api.log 2>&1 &
 API_PID=$!
 
 cleanup() {
@@ -66,4 +66,4 @@ done
 
 # 4. Launch Streamlit dashboard in foreground
 echo "[4/4] Launching Streamlit evaluator site on http://127.0.0.1:8501 ..."
-.venv/bin/python -m streamlit run ui/app.py --server.address 127.0.0.1 --server.port 8501
+.venv/bin/streamlit run ui/app.py --server.address 127.0.0.1 --server.port 8501

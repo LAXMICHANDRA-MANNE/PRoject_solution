@@ -12,7 +12,6 @@ import yaml
 
 from config.settings import PII_RULES_PATH
 from src.db.connector import ColumnMetadata, DatabaseConnector
-from src.scanner.contextual_ner import score_column_context
 from src.scanner.validators import INLINE_PII_PATTERNS, VALIDATOR_REGISTRY, is_luhn_valid
 
 
@@ -28,9 +27,6 @@ class ColumnScanFinding:
     matched_by: str
     sample_count: int
     evidence: List[str] = field(default_factory=list)
-    contextual_precision: float = 0.0
-    entropy_bits: float = 0.0
-    detected_entities: Dict[str, int] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -175,38 +171,11 @@ class PIIScanner:
         connector: DatabaseConnector,
         table: str,
         col: ColumnMetadata,
-        sibling_columns: tuple[str, ...] = (),
     ) -> ColumnScanFinding:
-        """Classify a single column using non-null samples, metadata heuristics, and contextual entity scoring."""
+        """Classify a single column using non-null samples and metadata heuristics."""
         samples = connector.sample_non_null_values(table, col.name, limit=self.sample_size)
-        ctx = score_column_context(
-            table=table,
-            column=col.name,
-            sibling_columns=sibling_columns,
-            samples=samples,
-        )
         name_match = self._match_column_name(col.name)
         value_match = self._match_value_validators(samples)
-
-        def _make_finding(
-            tag: str,
-            confidence: float,
-            matched_by: str,
-            evidence: List[str],
-        ) -> ColumnScanFinding:
-            return ColumnScanFinding(
-                table=table,
-                column=col.name,
-                data_type=col.data_type,
-                tag=tag,
-                confidence=confidence,
-                matched_by=matched_by,
-                sample_count=len(samples),
-                evidence=evidence,
-                contextual_precision=ctx.precision_score,
-                entropy_bits=ctx.entropy_bits,
-                detected_entities=ctx.detected_entities,
-            )
 
         # Strong structured value match wins (catches generic names like loan_applications.col_7).
         # Avoid false-positive Aadhaar tagging on explicit bank reference IDs such as rrn.
@@ -221,6 +190,8 @@ class PIIScanner:
 
         if value_match is not None:
             tag_name, ratio, validator_name = value_match
+            # Keep INTERNAL_REF name classification unless value validator is higher priority
+            # (e.g. UPI handles in transactions.counterparty still belong to INTERNAL_REF).
             confidence = min(0.99, round(0.75 + 0.25 * ratio, 3))
             if name_match and name_match[0] == tag_name:
                 confidence = min(0.99, round(confidence + 0.05, 3))
@@ -229,35 +200,56 @@ class PIIScanner:
             else:
                 matched_by = "value_sampling"
                 evidence = [f"validator:{validator_name} ({ratio:.0%})"]
-            return _make_finding(tag_name, confidence, matched_by, evidence)
+            return ColumnScanFinding(
+                table=table,
+                column=col.name,
+                data_type=col.data_type,
+                tag=tag_name,
+                confidence=confidence,
+                matched_by=matched_by,
+                sample_count=len(samples),
+                evidence=evidence,
+            )
 
         # Free-text / JSON columns with embedded PII patterns.
         inline_match = self._detect_inline_text_pii(samples)
         if inline_match is not None:
             ratio, kinds = inline_match
-            return _make_finding(
-                "TEXT_EMBEDDED_PII",
-                min(0.95, max(0.70, ratio)),
-                "inline_text_scan",
-                [f"embedded:{','.join(kinds)}"],
+            return ColumnScanFinding(
+                table=table,
+                column=col.name,
+                data_type=col.data_type,
+                tag="TEXT_EMBEDDED_PII",
+                confidence=min(0.95, max(0.70, ratio)),
+                matched_by="inline_text_scan",
+                sample_count=len(samples),
+                evidence=[f"embedded:{','.join(kinds)}"],
             )
 
         # Column name heuristic fallback (balances, names, DOB, public categoricals).
         if name_match is not None:
             tag_name, pattern = name_match
-            return _make_finding(
-                tag_name,
-                0.85,
-                "column_name",
-                [f"name:{pattern}"],
+            return ColumnScanFinding(
+                table=table,
+                column=col.name,
+                data_type=col.data_type,
+                tag=tag_name,
+                confidence=0.85,
+                matched_by="column_name",
+                sample_count=len(samples),
+                evidence=[f"name:{pattern}"],
             )
 
         # Unrecognized column -> UNKNOWN -> PolicyEngine enforces DENY by default.
-        return _make_finding(
-            "UNKNOWN",
-            0.0,
-            "unmatched",
-            ["no_rule_matched"],
+        return ColumnScanFinding(
+            table=table,
+            column=col.name,
+            data_type=col.data_type,
+            tag="UNKNOWN",
+            confidence=0.0,
+            matched_by="unmatched",
+            sample_count=len(samples),
+            evidence=["no_rule_matched"],
         )
 
     def scan_database(self, connector: DatabaseConnector) -> ScanReport:
@@ -265,11 +257,8 @@ class PIIScanner:
         schema = connector.get_schema()
         findings: List[ColumnScanFinding] = []
         for table_name, table_meta in sorted(schema.items()):
-            siblings = tuple(c.name for c in table_meta.columns)
             for col in table_meta.columns:
-                findings.append(
-                    self.classify_column(connector, table_name, col, sibling_columns=siblings)
-                )
+                findings.append(self.classify_column(connector, table_name, col))
 
         return ScanReport(
             backend=connector.backend,
