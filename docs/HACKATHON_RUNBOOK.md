@@ -4,11 +4,11 @@ Prepared from the supplied Dec 18–19 itinerary and the current verified projec
 
 ## Current build status
 
-- SQLite, PostgreSQL, and MySQL each expose the expected 9 tables and 129,260 rows.
-- The Support card masking query was executed live on all three backends.
-- Automated suite: latest evidence report records 41 passed; one Starlette deprecation warning.
+- SQLite exposes the expected 9 tables and 129,260 rows; PostgreSQL/MySQL were unavailable in the latest evidence run. A prior smoke run connected to all three.
+- The Support card masking query and Analyst financial redaction passed on SQLite in the latest evidence run; prior smoke run passed on PostgreSQL and MySQL too.
+- Automated suite: latest evidence report records 42 passed; one Starlette deprecation warning.
 - Scanner labeled-set result: 45 TP, 0 FP, 0 FN across 120 columns (F1 1.00 on this dataset).
-- Latest latency run: 8.49 ms maximum median added overhead against a 50 ms target.
+- Latest latency run: 7.82 ms maximum median added overhead against a 50 ms target.
 - The 20-query parity suite transpiles across all three dialects and executes on SQLite; do not describe that suite as 20 live queries on all three databases.
 
 ## Dec 18: Functional evaluation day
@@ -18,7 +18,7 @@ Prepared from the supplied Dec 18–19 itinerary and the current verified projec
 | 8:00–9:30 AM | Participant check-in | Bring charged laptops, adapter, hotspot, and a local copy of the project and synthetic data. |
 | 9:30–10:15 AM | Inaugural ceremony | No project changes. |
 | 10:15–10:30 AM | Transition | Open the app and verify SQLite. |
-| 10:30 AM–1:20 PM | Hackathon Phase 1 | Rehearse one end-to-end story. Verify login, role switch, scan, masked query, blocked inference, audit row, and source integrity. Keep a stable SQLite fallback. |
+| 10:30 AM–1:20 PM | Hackathon Phase 1 | Rehearse one end-to-end story. Verify login, role assignment from the signed token, scan, masked query, blocked inference, audit row, and source integrity. Keep a stable SQLite fallback. |
 | 1:20–2:20 PM | Lunch | Save a working checkpoint and rest. |
 | 2:20–3:00 PM | Transition | Restart API/UI from a clean terminal and confirm demo credentials. |
 | 3:00–6:00 PM | Functional evaluation | Lead with the problem, show the same query for Admin/Support/Analyst, then demonstrate one blocked inference query and the audit entry. |
@@ -69,6 +69,6 @@ Prepared from the supplied Dec 18–19 itinerary and the current verified projec
 ## Demo recovery checklist
 
 - If PostgreSQL/MySQL are unavailable, select SQLite and continue; the core flow is identical.
-- If the API is unavailable, use the UI's embedded engine fallback and state that clearly.
+- If the API is unavailable, use the UI's embedded engine fallback only for the local evaluator demo and state that authentication and audit behavior differ.
 - If a custom query is blocked, return to the known-good preset rather than editing SQL live.
 - Keep the evaluator path read-only; use the integrity view to demonstrate source data remains unchanged.

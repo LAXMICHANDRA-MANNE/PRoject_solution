@@ -1,5 +1,5 @@
 """
-Interactive Streamlit Role-Switcher Dashboard for BFSI-01 Smart Data Masking System.
+Interactive Streamlit site for BFSI-01 Smart Data Masking System.
 
 Communicates with the FastAPI + JWT gateway (with PBKDF2 credential verification)
 or runs directly against the embedded local engine when deployed standalone (e.g., Streamlit Cloud).
@@ -24,7 +24,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from config.settings import settings
-from src.api.auth import list_demo_users_sorted
+from src.api.auth import UserAccount, list_demo_users_sorted
 from src.audit.logger import AuditEntry, AuditLogger
 from src.db.checksum import compute_database_snapshot
 from src.db.connector import DatabaseConnector
@@ -174,36 +174,46 @@ def _api_available(api_url: str) -> bool:
         return False
 
 
-def _run_via_api(
-    api_url: str,
-    username: str,
-    password: str,
-    sql: str,
-    backend: str,
-) -> Dict[str, Any]:
+def _login_via_api(api_url: str, username: str, password: str) -> Dict[str, Any]:
     login_resp = requests.post(
         f"{api_url}/auth/login",
         json={"username": username, "password": password},
         timeout=5,
     )
     if login_resp.status_code == 401:
-        raise MaskingEngineError("Invalid demo user credentials.", code="AUTH_FAILED")
+        raise MaskingEngineError("Invalid username or password.", code="AUTH_FAILED")
     login_resp.raise_for_status()
-    token = login_resp.json()["access_token"]
+    return login_resp.json()
 
-    query_resp = requests.post(
-        f"{api_url}/query",
+
+def _api_request(api_url: str, token: str, method: str, path: str, **kwargs: Any) -> Any:
+    """Call an authenticated gateway endpoint and surface its safe error detail."""
+    response = requests.request(
+        method,
+        f"{api_url}{path}",
         headers={"Authorization": f"Bearer {token}"},
-        json={"sql": sql, "backend": backend},
-        timeout=15,
+        timeout=10,
+        **kwargs,
     )
-    if query_resp.status_code == 403:
-        detail = query_resp.json().get("detail", {})
-        raise MaskingEngineError(detail.get("message", "Blocked"), code=detail.get("code", "BLOCKED"))
-    if query_resp.status_code == 503:
-        raise RuntimeError(query_resp.json().get("detail", f"Backend {backend} unavailable."))
-    query_resp.raise_for_status()
-    return query_resp.json()
+    if response.status_code == 401:
+        raise MaskingEngineError("Your sign-in expired. Sign in again to continue.", code="AUTH_REQUIRED")
+    if response.status_code == 403:
+        detail = response.json().get("detail", {})
+        if isinstance(detail, dict):
+            raise MaskingEngineError(detail.get("message", "Not permitted."), code=detail.get("code", "FORBIDDEN"))
+        raise MaskingEngineError(str(detail), code="FORBIDDEN")
+    if response.status_code == 503:
+        try:
+            detail = response.json().get("detail", "The selected database backend is unavailable.")
+        except ValueError:
+            detail = "The selected database backend is unavailable."
+        raise RuntimeError(str(detail))
+    response.raise_for_status()
+    return response.json()
+
+
+def _run_via_api(api_url: str, token: str, sql: str, backend: str) -> Dict[str, Any]:
+    return _api_request(api_url, token, "POST", "/query", json={"sql": sql, "backend": backend})
 
 
 def _transpile_target_sql(
@@ -310,25 +320,12 @@ def render_dashboard() -> None:
         )
         return
 
-    user_by_label = {f"{u.display_name} [{u.role}]": u for u in demo_users}
-
+    require_api = os.getenv("REQUIRE_API", "false").strip().lower() in {"1", "true", "yes"}
+    allow_demo_compare = (
+        os.getenv("ENABLE_DEMO_ROLE_COMPARISON", "false").strip().lower() in {"1", "true", "yes"}
+        and os.getenv("APP_ENV", "development").strip().lower() != "production"
+    )
     with st.sidebar:
-        st.header("Demo role switcher")
-        selected_label = st.selectbox(
-            "Active user and role",
-            list(user_by_label.keys()),
-            key="active_user_select",
-        )
-        active_user = user_by_label[selected_label]
-        demo_password = st.text_input(
-            "Credential password",
-            value=settings.demo_user_password,
-            type="password",
-            key="demo_password_input",
-            help="Verified via PBKDF2-HMAC-SHA256 at /auth/login (controlled demo workspace).",
-        )
-        st.info(f"Username: `{active_user.username}`\n\nRole: **{active_user.role}**")
-
         backend = st.segmented_control(
             "Target database backend",
             options=["sqlite", "postgres", "mysql"],
@@ -337,15 +334,53 @@ def render_dashboard() -> None:
             key="backend_selector",
         )
 
-        with st.expander("Gateway connection settings"):
-            api_url = st.text_input(
-                "FastAPI gateway URL",
-                value=os.getenv("API_BASE_URL", settings.api_base_url),
-                key="api_url_input",
+        api_url = os.getenv("API_BASE_URL", settings.api_base_url).strip().rstrip("/")
+        use_api = _api_available(api_url)
+        local_user = None
+        demo_password = ""
+
+        if use_api:
+            st.header("Sign in")
+            authenticated = st.session_state.get("api_user") and st.session_state.get("api_token")
+            if authenticated:
+                st.session_state.pop("login_password", None)
+                user_data = st.session_state["api_user"]
+                active_user = UserAccount(**user_data)
+                st.success(f"Signed in as **{active_user.display_name}** · {active_user.role}")
+                if st.button("Sign out", key="sign_out_btn"):
+                    for key in ("api_user", "api_token", "api_demo_password"):
+                        st.session_state.pop(key, None)
+                    st.rerun()
+            else:
+                with st.form("site_login_form"):
+                    username_input = st.text_input("Username", key="login_username")
+                    password_input = st.text_input("Password", type="password", key="login_password")
+                    login_submitted = st.form_submit_button("Sign in", type="primary")
+                if login_submitted:
+                    try:
+                        login_data = _login_via_api(api_url, username_input.strip(), password_input)
+                        st.session_state["api_token"] = login_data["access_token"]
+                        st.session_state["api_user"] = login_data["user"]
+                        if allow_demo_compare:
+                            st.session_state["api_demo_password"] = password_input
+                        st.rerun()
+                    except Exception as exc:
+                        st.error(f"Sign-in failed: {exc}")
+                st.caption("Your role is assigned by the authentication service.")
+        else:
+            st.header("Local evaluator demo")
+            st.warning("Local mode uses a selectable demo role; this is not authenticated sign-in.")
+            user_by_label = {f"{u.display_name} [{u.role}]": u for u in demo_users}
+            selected_label = st.selectbox(
+                "Demo role",
+                list(user_by_label.keys()),
+                key="active_user_select",
             )
+            local_user = user_by_label[selected_label]
+            active_user = local_user
+            st.info(f"Demo identity: `{active_user.username}`\n\nRole: **{active_user.role}**")
 
         db_url_override = _resolve_secret_db_url(backend)
-        use_api = _api_available(api_url)
 
     # A hosted deployment can require the authenticated API path and fail closed
     # instead of silently switching to the UI's demo-only local role execution.
@@ -357,18 +392,54 @@ def render_dashboard() -> None:
         )
         return
 
-    services, fallback_notice, is_live_target = _init_backend_services(backend, db_url_override)
-    if services is None:
-        st.error(
-            f"Database initialization failed: {fallback_notice}",
-            title="Database unavailable",
-        )
+    if use_api and not st.session_state.get("api_token"):
+        st.info("Sign in to run queries and view the protected workspace.")
         return
+
+    api_scan_report: Optional[Dict[str, Any]] = None
+    api_policy_data: Optional[Dict[str, Any]] = None
+    api_audit_data: Optional[Dict[str, Any]] = None
+    if use_api:
+        token = st.session_state["api_token"]
+        try:
+            st.session_state["api_user"] = _api_request(api_url, token, "GET", "/auth/me")
+            cached_scan = st.session_state.get("api_scan_report")
+            if not cached_scan or cached_scan.get("backend") != backend:
+                cached_scan = _api_request(api_url, token, "POST", "/scan", json={"backend": backend})
+                st.session_state["api_scan_report"] = cached_scan
+            api_scan_report = cached_scan
+            api_policy_data = _api_request(api_url, token, "GET", "/policies")
+            api_audit_data = _api_request(api_url, token, "GET", "/audit?limit=50")
+        except MaskingEngineError as exc:
+            if exc.code == "AUTH_REQUIRED":
+                for key in ("api_user", "api_token", "api_demo_password", "api_scan_report"):
+                    st.session_state.pop(key, None)
+                st.warning("Your sign-in expired. Sign in again to continue.")
+            else:
+                st.error(f"Could not load the protected workspace [{exc.code}]: {exc}")
+            return
+        except requests.RequestException as exc:
+            st.error(f"Could not reach the authenticated gateway: {exc}")
+            return
+        except RuntimeError as exc:
+            st.error(f"The selected backend is unavailable: {exc}")
+            return
+        services = None
+        fallback_notice = None
+        is_live_target = True
+    else:
+        services, fallback_notice, is_live_target = _init_backend_services(backend, db_url_override)
+        if services is None:
+            st.error(
+                f"Database initialization failed: {fallback_notice}",
+                title="Database unavailable",
+            )
+            return
 
     with st.sidebar:
         mode_label = (
-            "FastAPI + JWT (Live)"
-            if (use_api and is_live_target)
+            "FastAPI + JWT (authenticated gateway)"
+            if use_api
             else f"Embedded Engine ({backend} live)"
             if is_live_target
             else f"Dialect Preview ({backend} AST + SQLite data)"
@@ -397,8 +468,8 @@ def render_dashboard() -> None:
 
         if st.button("Execute masked query", type="primary", icon=":material/play_arrow:", key="run_query_btn"):
             try:
-                if use_api and is_live_target:
-                    res = _run_via_api(api_url, active_user.username, demo_password, sql_input, backend)
+                if use_api:
+                    res = _run_via_api(api_url, st.session_state["api_token"], sql_input, backend)
                 else:
                     res = _run_locally(
                         services,
@@ -436,7 +507,12 @@ def render_dashboard() -> None:
                 st.error(f"Execution failed: {exc}", title="Query error")
 
     with tab_compare:
-        st.subheader("Compare identical query across Admin, Support, and Analyst")
+        st.subheader("Evaluator role comparison")
+        if use_api and not (allow_demo_compare and active_user.role == "Admin"):
+            st.info("Role impersonation is disabled for signed-in users. It can be enabled for a controlled evaluator demo.")
+        else:
+            if use_api:
+                st.warning("Demo-only: this comparison signs in to seeded sample accounts using the shared demo credential.")
         compare_preset = st.selectbox(
             "Comparison query",
             list(PRESET_QUERIES.keys())[:7],
@@ -449,7 +525,8 @@ def render_dashboard() -> None:
             key="cmp_sql",
         )
 
-        if st.button("Run 3-role comparison", icon=":material/compare:", key="run_compare_btn"):
+        can_compare = not use_api or (allow_demo_compare and active_user.role == "Admin")
+        if can_compare and st.button("Run 3-role comparison", icon=":material/compare:", key="run_compare_btn"):
             role_users = {
                 "Admin": next(u for u in demo_users if u.role == "Admin"),
                 "Support": next(u for u in demo_users if u.role == "Support"),
@@ -460,8 +537,13 @@ def render_dashboard() -> None:
                 with cols[idx]:
                     st.markdown(f"### {role_name} (`{u.username}`)")
                     try:
-                        if use_api and is_live_target:
-                            out = _run_via_api(api_url, u.username, demo_password, compare_sql, backend)
+                        if use_api:
+                            login_data = _login_via_api(
+                                api_url,
+                                u.username,
+                                st.session_state["api_demo_password"],
+                            )
+                            out = _run_via_api(api_url, login_data["access_token"], compare_sql, backend)
                         else:
                             out = _run_locally(
                                 services,
@@ -482,10 +564,29 @@ def render_dashboard() -> None:
     with tab_scan:
         st.subheader("Automated PII classification report")
         if st.button("Re-run live PII scan", icon=":material/radar:", key="rescan_btn"):
-            st.cache_resource.clear()
-            st.rerun()
+            if use_api:
+                try:
+                    api_scan_report = _api_request(
+                        api_url,
+                        st.session_state["api_token"],
+                        "POST",
+                        "/scan",
+                        json={"backend": backend},
+                    )
+                    st.session_state["api_scan_report"] = api_scan_report
+                    st.rerun()
+                except Exception as exc:
+                    st.error(f"Scan failed: {exc}")
+            else:
+                st.cache_resource.clear()
+                st.rerun()
 
-        report_df = pd.DataFrame([f.to_dict() for f in services["report"].findings])
+        findings = (
+            api_scan_report["findings"]
+            if use_api and api_scan_report
+            else [f.to_dict() for f in services["report"].findings]
+        )
+        report_df = pd.DataFrame(findings)
         tag_filter = st.multiselect(
             "Filter by sensitivity tag",
             sorted(report_df["tag"].unique()),
@@ -504,17 +605,45 @@ def render_dashboard() -> None:
         ov_table = ov_col1.selectbox("Table", tables, key="ov_table")
         table_cols = sorted(report_df[report_df["table"] == ov_table]["column"].unique())
         ov_column = ov_col2.selectbox("Column", table_cols, key="ov_column")
-        all_tags = sorted(services["policy_engine"].roles["Admin"]["policies"].keys())
+        roles_data = api_policy_data["roles"] if use_api else services["policy_engine"].roles
+        all_tags = sorted(roles_data["Admin"]["policies"].keys())
         ov_tag = ov_col3.selectbox("Assign tag", all_tags, key="ov_tag")
 
-        if st.button("Save manual override", icon=":material/save:", key="save_override_btn"):
-            services["policy_engine"].set_tag_override(ov_table, ov_column, ov_tag)
-            st.success(f"Saved override: {ov_table}.{ov_column} -> {ov_tag}")
+        can_edit_policy = not use_api or active_user.role == "Admin"
+        if not can_edit_policy:
+            st.info("Only an authenticated Admin can change sensitivity overrides.")
+        if st.button(
+            "Save manual override",
+            icon=":material/save:",
+            key="save_override_btn",
+            disabled=not can_edit_policy,
+        ):
+            if use_api:
+                try:
+                    _api_request(
+                        api_url,
+                        st.session_state["api_token"],
+                        "PUT",
+                        "/policies/override",
+                        json={"table": ov_table, "column": ov_column, "tag": ov_tag},
+                    )
+                    st.success(f"Saved override: {ov_table}.{ov_column} -> {ov_tag}")
+                    st.rerun()
+                except Exception as exc:
+                    st.error(f"Could not save override: {exc}")
+            else:
+                services["policy_engine"].set_tag_override(ov_table, ov_column, ov_tag)
+                st.success(f"Saved override: {ov_table}.{ov_column} -> {ov_tag}")
 
     with tab_audit:
         st.subheader("Audit trail (isolated & hash-chained) & source integrity")
-        audit_logger: AuditLogger = services["audit_logger"]
-        summary = audit_logger.get_summary()
+        if use_api:
+            summary = api_audit_data["summary"]
+            events = api_audit_data["events"]
+        else:
+            audit_logger: AuditLogger = services["audit_logger"]
+            summary = audit_logger.get_summary()
+            events = audit_logger.get_recent_events(limit=50)
 
         s1, s2, s3, s4, s5 = st.columns(5)
         s1.metric("Total events", summary["total_events"], border=True)
@@ -523,7 +652,6 @@ def render_dashboard() -> None:
         s4.metric("Avg latency", f"{summary['avg_allowed_ms']:.2f} ms", border=True)
         s5.metric("Audit hash chain", "VALID" if summary["hash_chain_valid"] else "TAMPERED", border=True)
 
-        events = audit_logger.get_recent_events(limit=50)
         if events:
             st.dataframe(
                 pd.DataFrame(events),
@@ -533,8 +661,23 @@ def render_dashboard() -> None:
             st.info("No queries logged yet. Execute a query in the Query console to populate audit logs.")
 
         if st.button("Verify source DB integrity checksum", icon=":material/verified:", key="verify_checksum_btn"):
-            snap = compute_database_snapshot(services["connector"])
-            st.success(f"Zero mutations verified | Total rows: {snap.total_rows} | Digest: `{snap.overall_digest}`")
+            if use_api:
+                try:
+                    snap = _api_request(
+                        api_url,
+                        st.session_state["api_token"],
+                        "GET",
+                        f"/integrity?backend={backend}",
+                    )
+                    st.success(
+                        f"Zero mutations verified | Total rows: {snap['total_rows']} | "
+                        f"Digest: `{snap['overall_digest']}`"
+                    )
+                except Exception as exc:
+                    st.error(f"Integrity check failed: {exc}")
+            else:
+                snap = compute_database_snapshot(services["connector"])
+                st.success(f"Zero mutations verified | Total rows: {snap.total_rows} | Digest: `{snap.overall_digest}`")
 
 
 if __name__ == "__main__":

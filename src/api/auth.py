@@ -77,9 +77,14 @@ def build_demo_credential_store(csv_path: Optional[Path] = None) -> Dict[str, st
     """
     users = load_demo_users(csv_path)
     default_pw = settings.demo_user_password
+    production = os.getenv("APP_ENV", "development").strip().lower() == "production"
     creds: Dict[str, str] = {}
     for uname in users:
         env_override = os.getenv(f"DEMO_PW_{uname.upper()}")
+        if production and not env_override:
+            raise RuntimeError(
+                f"APP_ENV=production requires a unique DEMO_PW_{uname.upper()} secret for every demo account."
+            )
         raw_pw = env_override if env_override else default_pw
         creds[uname] = _hash_password(raw_pw, os.urandom(16))
     return creds

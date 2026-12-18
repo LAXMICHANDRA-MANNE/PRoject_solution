@@ -69,7 +69,7 @@ This roadmap structures development into discrete, testable checkpoints (`CP-0` 
 
 ## Checkpoint 6: Benchmarking, Hardening & On-Site Readiness — `[DONE]`
 **Goal:** Validate quantitative targets from `BFSI_01.pdf` and prepare extension hooks for hackathon-day surprises.
-- [x] Run full `pytest` suite (latest verified run: `41 passed`; see `docs/VERIFICATION_EVIDENCE.md`)
-- [x] Run `scripts/benchmark_latency.py` on 100,000-row `transactions` table (latest verified max median overhead: `8.49 ms`, below `< 50 ms` target)
-- [x] Verify live SQLite, PostgreSQL, and MySQL connectivity/schema/data counts and a representative masked card query on each backend. The 20-query suite itself transpiles across all dialects and executes on SQLite.
+- [x] Run full `pytest` suite (latest verified run: `42 passed`; see `docs/VERIFICATION_EVIDENCE.md`)
+- [x] Run `scripts/benchmark_latency.py` on 100,000-row `transactions` table (latest verified max median overhead: `7.82 ms`, below `< 50 ms` project target)
+- [x] Previously verified all three live backends and a masked sample query; PostgreSQL/MySQL were unavailable during the latest evidence run. The 20-query suite transpiles across dialects and executes on SQLite.
 - **Exit Gate:** Core prototype checks and evaluator documentation are current; see `docs/VERIFICATION_EVIDENCE.md` and `docs/HACKATHON_RUNBOOK.md`.

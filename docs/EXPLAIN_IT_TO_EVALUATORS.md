@@ -13,8 +13,8 @@ The problem is that staff may need to query shared customer data but should not 
 The request path is:
 
 ```text
-User selects role and sends SQL
-  → API verifies credentials and JWT
+User signs in and sends SQL from the site
+  → API verifies the password, then validates the signed JWT on each protected request
   → scanner/policy registry supplies sensitivity tags and role rules
   → validator parses SQL and checks it is one safe SELECT
   → inference guard blocks indirect access to protected fields
@@ -28,8 +28,8 @@ User selects role and sends SQL
 
 | File or folder | What it does |
 |---|---|
-| `ui/app.py` | Streamlit demo: backend selector, role switcher, query console, comparison, scan/policy view, audit and integrity views. |
-| `src/api/app.py` | FastAPI endpoints for login, scanning, policy inspection/overrides, query execution, audit, health, and integrity. |
+| `ui/app.py` | Streamlit site: authenticated query console, evaluator comparison, scan/policy review, audit and integrity views. The role picker appears only in local demo fallback. |
+| `src/api/app.py` | FastAPI endpoints for login/session identity, scanning, policy inspection/overrides, query execution, audit, health, and integrity. |
 | `src/api/auth.py` | Demo user loading, PBKDF2 password verification, JWT issue/verification, Admin authorization dependency. |
 | `src/scanner/validators.py` | Pattern/format checks for values such as cards, PAN, Aadhaar, SSN, email, and phone. |
 | `src/scanner/detector.py` | Combines column-name clues and non-null sample values to create tagged findings and confidence. |
@@ -55,6 +55,9 @@ User selects role and sends SQL
 - `@event.listens_for(engine, "connect")` registers setup that runs whenever SQLAlchemy opens a connection.
 - `Depends(get_current_user)` is FastAPI dependency injection: it requires a valid bearer token before the endpoint runs.
 - `BaseModel` defines and validates JSON request shapes. `Field(...)` adds constraints and API documentation.
+- In API mode, the site presents a username/password sign-in form, retains the signed JWT in server-side Streamlit session state, and reads the role from the API response. The role picker is shown only in local evaluator fallback mode.
+- In API mode, the scan report, policy view and overrides, audit history, and integrity check also go through authenticated FastAPI endpoints. Manual sensitivity overrides require the Admin role. `REQUIRE_API=true` disables the local fallback if the gateway is unavailable.
+- Accounts and roles are still seeded from `data/users.csv` and `config/masking_policy.yaml`; the site does not yet provide account creation or role creation. Production use needs enterprise identity, session revocation/rate limiting, and durable audit/policy storage.
 - `@st.tabs(...)`, `st.selectbox(...)`, and `st.button(...)` are Streamlit UI building blocks.
 - YAML is configuration data, not executable Python. The policy file maps role + sensitivity tag to actions such as `PARTIAL`, `HASH`, or `REDACT`.
 
@@ -101,10 +104,10 @@ Explain the tradeoff honestly: deterministic hashes allow linking records for an
 “They are keyed HMAC pseudonyms, not encryption. They are intended to be consistent for joins; anyone holding the secret can generate/check tokens, so key management matters.”
 
 **Does it really support three databases?**  
-“We verified connectivity and schema/data counts on all three, and ran a representative masked query live on each. The 20-query parity suite transpiles all three dialects but executes those 20 cases on SQLite; we do not claim that suite ran live on every backend.”
+“We previously verified connectivity and a representative masked query on SQLite, PostgreSQL, and MySQL. In the latest evidence run, PostgreSQL and MySQL services were unavailable. The 20-query parity suite transpiles all three dialects but executes those 20 cases on SQLite.”
 
 **What did you measure?**  
-“The included labeled dataset gives scanner F1 1.00 across 120 columns (45 sensitive labels, 75 non-sensitive). The latest recorded latency benchmark’s maximum median added overhead is 8.49 ms. These are prototype measurements on this synthetic dataset and local environment.”
+“The included labeled dataset gives scanner F1 1.00 across 120 columns (45 sensitive labels, 75 non-sensitive). The latest recorded latency benchmark’s maximum median added overhead is 7.82 ms. These are prototype measurements on this synthetic dataset and local environment.”
 
 **Is this production-ready?**  
 “No. It is a working prototype. Production needs enterprise identity integration, stronger operational key management, broader adversarial testing, monitoring, and formal security review.”

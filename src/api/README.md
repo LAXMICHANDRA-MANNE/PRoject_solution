@@ -8,11 +8,14 @@ Exposes the masking engine over a REST interface with JWT role claims (`Admin`, 
 - **`auth.py`**: Loads sample users from `B1_Smart_Data_Masking_PII/data/users.csv`, issues signed JWT tokens containing `sub` (username) and `role`, and provides FastAPI dependency guards (`get_current_user`, `require_admin`).
 - **`app.py`**: FastAPI application exposing:
   - `GET /health` — DB connectivity and policy status
+  - `GET /auth/users` — Admin-only sample user listing
   - `POST /auth/login` — Token issuance for demo roles
+  - `GET /auth/me` — Validate token and return the authenticated identity and role
   - `POST /scan` — Runs/returns automated PII classification report
   - `GET /policies` & `PUT /policies/override` — Inspect RBAC rules and apply manual column tag overrides
   - `POST /query` — Validates, rewrites, executes masked SQL, and logs audit event
-  - `GET /audit` — Fetches recent audit events (Admin view)
+  - `GET /audit` — Fetches recent audit events for authenticated users
+  - `GET /integrity` — Computes a source database integrity snapshot
 
 ## How It Helps & Links to Other Folders
 - Orchestrates [`../scanner/`](../scanner/README.md), [`../policy/`](../policy/README.md), [`../engine/`](../engine/README.md), [`../db/`](../db/README.md), and [`../audit/`](../audit/README.md).

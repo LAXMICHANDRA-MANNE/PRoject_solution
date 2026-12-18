@@ -5,6 +5,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 from fastapi.testclient import TestClient
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -13,6 +15,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from config.settings import settings
 from src.api.app import create_app
+from src.api.auth import build_demo_credential_store
 from src.audit.logger import AuditLogger
 from src.db.checksum import compute_database_snapshot, verify_snapshot_match
 from src.db.connector import DatabaseConnector
@@ -34,6 +37,13 @@ def test_auth_rejects_invalid_credentials() -> None:
         assert missing_pw.status_code == 422
 
 
+def test_production_auth_requires_per_user_password_secrets(monkeypatch) -> None:
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.delenv("DEMO_PW_ADMIN_ANITA", raising=False)
+    with pytest.raises(RuntimeError, match="requires a unique DEMO_PW_ADMIN_ANITA"):
+        build_demo_credential_store()
+
+
 def test_api_role_isolation_audit_scrubbing_and_zero_db_mutation(tmp_path: Path) -> None:
     connector = DatabaseConnector("sqlite")
     before_snap = compute_database_snapshot(connector)
@@ -52,6 +62,20 @@ def test_api_role_isolation_audit_scrubbing_and_zero_db_mutation(tmp_path: Path)
         support_tok = _login(client, "support_ravi")
         analyst_tok = _login(client, "analyst_kavya")
         admin_tok = _login(client, "admin_anita")
+
+        assert client.get("/auth/me").status_code == 401
+        current_user = client.get("/auth/me", headers={"Authorization": f"Bearer {support_tok}"})
+        assert current_user.status_code == 200
+        assert current_user.json()["username"] == "support_ravi"
+        assert current_user.json()["role"] == "Support"
+
+        assert client.get("/auth/users").status_code == 401
+        assert client.get(
+            "/auth/users", headers={"Authorization": f"Bearer {support_tok}"}
+        ).status_code == 403
+        assert client.get(
+            "/auth/users", headers={"Authorization": f"Bearer {admin_tok}"}
+        ).status_code == 200
 
         sql = "SELECT customer_id, cust_nm, mob_no FROM customers LIMIT 3"
 

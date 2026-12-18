@@ -111,7 +111,7 @@ def create_app() -> FastAPI:
         }
 
     @app.get("/auth/users")
-    def auth_users() -> List[Dict[str, str]]:
+    def auth_users(_admin: UserAccount = Depends(require_admin)) -> List[Dict[str, str]]:
         return [asdict(u) for u in list_demo_users_sorted()]
 
     @app.post("/auth/login")
@@ -130,6 +130,11 @@ def create_app() -> FastAPI:
             "token_type": "bearer",
             "user": asdict(user),
         }
+
+    @app.get("/auth/me")
+    def auth_me(user: UserAccount = Depends(get_current_user)) -> Dict[str, str]:
+        """Return the identity and role from the currently valid signed token."""
+        return asdict(user)
 
     @app.post("/scan")
     def run_scan(
