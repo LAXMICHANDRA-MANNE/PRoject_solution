@@ -14,6 +14,13 @@ from typing import Dict, List
 
 import streamlit as st
 
+try:
+    for _sec_key, _sec_val in st.secrets.items():
+        if isinstance(_sec_val, (str, int, float, bool)) and _sec_key not in os.environ:
+            os.environ[_sec_key] = str(_sec_val)
+except Exception:
+    pass
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))

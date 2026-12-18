@@ -149,14 +149,10 @@ class UserStore:
 
     def bootstrap_initial_accounts(self) -> None:
         """
-        Seed initial admin/employee accounts once when the auth database is empty.
-
-        In production (`APP_ENV=production`), `ADMIN_BOOTSTRAP_PASSWORD` (or per-user
-        `DEMO_PW_<USER>` secrets when seeding CSV users) must be supplied explicitly.
+        Seed initial admin/employee accounts once when the auth database is empty,
+        and sync explicit STRICT_BOOTSTRAP_ONLY / ADMIN_BOOTSTRAP_PASSWORD updates
+        onto previously seeded `system_bootstrap` accounts.
         """
-        if self.count_users() > 0:
-            return
-
         app_env = os.getenv("APP_ENV", "development").strip().lower()
         strict_admin_only = os.getenv("STRICT_BOOTSTRAP_ONLY", "false").strip().lower() in {
             "1",
@@ -164,6 +160,45 @@ class UserStore:
             "yes",
         }
         admin_username = os.getenv("ADMIN_BOOTSTRAP_USERNAME", "admin_anita").strip() or "admin_anita"
+        admin_pw = os.getenv("ADMIN_BOOTSTRAP_PASSWORD", "").strip()
+
+        if self.count_users() > 0:
+            if admin_pw and len(admin_pw) >= 8:
+                now_iso = datetime.now(timezone.utc).isoformat()
+                pw_hash = hash_password(admin_pw)
+                with self._connect() as conn:
+                    cur = conn.execute(
+                        """
+                        UPDATE users
+                        SET password_hash = ?, is_active = 1, updated_at = ?
+                        WHERE username = ? AND created_by = 'system_bootstrap'
+                        """,
+                        (pw_hash, now_iso, admin_username),
+                    )
+                    if strict_admin_only:
+                        conn.execute(
+                            """
+                            UPDATE users
+                            SET is_active = 0, updated_at = ?
+                            WHERE created_by = 'system_bootstrap' AND username != ?
+                            """,
+                            (now_iso, admin_username),
+                        )
+                    conn.commit()
+                if strict_admin_only and cur.rowcount == 0 and self.get_user(admin_username) is None:
+                    self.create_user(
+                        username=admin_username,
+                        display_name="Root Security Admin",
+                        email=os.getenv("ADMIN_BOOTSTRAP_EMAIL", "admin@saffronbank.local"),
+                        password=admin_pw,
+                        role="Admin",
+                        department="Security & Governance",
+                        manager_username=None,
+                        clearance_level=3,
+                        purpose_scope="Platform Administration & Compliance Audit",
+                        created_by="system_bootstrap",
+                    )
+            return
 
         if not strict_admin_only and self.seed_csv_path.exists():
             rows: List[Dict[str, str]] = []
@@ -196,7 +231,6 @@ class UserStore:
                 )
             return
 
-        admin_pw = os.getenv("ADMIN_BOOTSTRAP_PASSWORD", "").strip()
         if app_env == "production" and not admin_pw:
             raise RuntimeError(
                 "APP_ENV=production with STRICT_BOOTSTRAP_ONLY requires ADMIN_BOOTSTRAP_PASSWORD."

@@ -164,3 +164,17 @@ def test_admin_hierarchy_provisioning_revocation_and_company_db_jobs(tmp_path: P
         assert adm_health.json()["status"] == "HEALTHY"
         assert adm_health.json()["database"]["ok"] is True
         assert adm_health.json()["scale_guardrails"]["max_rows_cap"] == 1000
+
+
+def test_strict_bootstrap_updates_existing_admin_password(tmp_path: Path, monkeypatch) -> None:
+    db_file = tmp_path / "strict_auth.db"
+    # First boot with default demo accounts
+    UserStore(db_path=db_file)
+
+    # Subsequent boot with STRICT_BOOTSTRAP_ONLY + ADMIN_BOOTSTRAP_PASSWORD syncs admin & disables demo users
+    monkeypatch.setenv("STRICT_BOOTSTRAP_ONLY", "true")
+    monkeypatch.setenv("ADMIN_BOOTSTRAP_USERNAME", "admin_anita")
+    monkeypatch.setenv("ADMIN_BOOTSTRAP_PASSWORD", "NewStrongPass#2026")
+    strict_store = UserStore(db_path=db_file)
+    assert strict_store.authenticate("admin_anita", "NewStrongPass#2026") is not None
+    assert strict_store.authenticate("support_ravi", settings.demo_user_password) is None
