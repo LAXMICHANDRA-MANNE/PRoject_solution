@@ -1,15 +1,22 @@
-# `tests/` — Automated Verification & Benchmark Suite
+# `tests/` — Automated Verification & Security Suite
 
 ## Aim & Role in Architecture
-Provides reproducible checks for key prototype behaviors and guards against regressions. Passing this suite does not prove universal security or generalize scanner accuracy beyond the labeled data.
+Provides **64 automated pytest checks** covering SQL safety, inference blocking, PII discovery, cross-database SQL parity, web security, JWT hierarchy, SSRF private-URL rules, privacy ML, ticket classification (including independent unseen OOD checks), AI guardrails, and headless Streamlit `AppTest` workflows.
 
 ## Files in This Folder
-- **`test_scanner.py`**: Compares automated PII detection output against a manually labeled ground-truth manifest of all columns across the 9 Saffron Bank tables, asserting `F1 >= 0.95` (including `loan_applications.col_7` and `customers.pita_nm`).
-- **`test_engine_security.py`**: Tests blocking of a defined set of DML/DDL, stacked-query, system-table, function, and masked-column inference cases, plus unknown-tag denial.
-- **`test_cross_db_parity.py`**: Transpiles 20 representative queries for SQLite, PostgreSQL, and MySQL; executes all 20 against SQLite. A separate manual smoke check ran one representative masked card query live on all three backends.
-- **`test_api.py`**: End-to-end FastAPI JWT role-isolation, audit logging, and pre/post bank DB checksum invariance (`0` mutations).
-- **`test_ui.py`**: Headless Streamlit `AppTest` verification ensuring `streamlit_app.py` renders, executes masked queries, and runs 3-role comparison without exceptions.
+- **`test_scanner.py`**: Asserts automated PII classification (`F1 >= 0.95`) against manually labeled Saffron Bank columns and generalization to unseen schemas (`col_7`, `pita_nm`).
+- **`test_engine_security.py`**: Verifies blocking of DML/DDL/stacked queries, system tables, unsafe functions, masked-column inference bypasses, UNION masking, and unknown-column `DENY`.
+- **`test_cross_db_parity.py`**: Confirms RFC-2104 HMAC parity across SQLite/Postgres/MySQL expressions and transpiles/executes 20 representative BFSI queries.
+- **`test_privacy_ml.py`**: Tests contextual NER precision/entropy, hierarchical generalization rewrites, and `k`-anonymity / `l`-diversity + NLP sentiment.
+- **`test_ticket_analytics.py`**: Tests single/batch ticket prediction, PII scrubbing, held-out & independent 85-sample unseen OOD evaluation, Admin-only retraining, trends, RBAC triage masking, and CSV/Markdown report exports.
+- **`test_auth_hierarchy.py`**: Verifies Encrypt-then-MAC field encryption, DSN credential redaction, hierarchical IAM provisioning, JWT revocation, Company DB equivalence jobs, `/health/detailed`, and `STRICT_BOOTSTRAP_ONLY` admin password sync.
+- **`test_ai_guardrails.py`**: Verifies prompt-injection/jailbreak/view-tampering blocking, external key checks for Gemini/OpenAI/Claude, and offline App Guider / SQL Writer / Cleaner Agent modes.
+- **`test_web_security.py`**: Tests CORS/CSP/security headers, XSS & CSV formula injection defenses, SQLi resilience, unencoded-`@` and bare `postgres://` DSN checks, SSRF metadata/RFC1918 blocking, 1,000-row cap truncation, forged JWT rejection, and login brute-force `429` throttling.
+- **`test_api.py`**: End-to-end FastAPI JWT role isolation, audit scrubbing, production secret checks, and zero DB mutation verification.
+- **`test_ui.py`**: Headless Streamlit `AppTest` suite verifying strict login gating, PostgreSQL dialect fallback, fail-closed `REQUIRE_API`, error-free navigation across all 10 pages, Company DB querying, AI Agent actions, and SSRF probe UI.
 
-## How It Helps & Links to Other Folders
-- Tests modules in [`../src/`](../src/README.md) against policies in [`../config/`](../config/README.md).
-- Executed via `pytest` and complemented by CLI profilers in [`../scripts/`](../../scripts/README.md).
+## How to Run
+```bash
+cd /path/to/smart_data_masking
+.venv/bin/python -m pytest -v tests
+```

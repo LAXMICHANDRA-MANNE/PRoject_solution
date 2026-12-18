@@ -1,28 +1,21 @@
-# `src/api/` — FastAPI + JWT Gateway
+# `src/api/` — FastAPI, Hierarchical IAM & JWT Gateway
 
 ## Aim & Role in Architecture
-Exposes the masking engine over a REST interface with JWT role claims (`Admin`, `Support`, `Analyst`). API-mode requests pass through authentication, query validation, rewriting, and audit logging. The Streamlit app also has a local demo fallback that bypasses the API authentication path; do not enable that fallback for a public production deployment.
+Exposes the masking engine, PII scanner, Company DB registry, AI Agent, health probes, and ticket analytics over FastAPI with HS256 JWT tokens, sliding-window login brute-force throttling (`429`), strict CORS/CSP security headers, and encrypted PBKDF2 user storage.
 
 ## Files in This Folder
-- **`__init__.py`**: Package marker.
-- **`auth.py`**: Loads sample users from `B1_Smart_Data_Masking_PII/data/users.csv`, issues signed JWT tokens containing `sub` (username) and `role`, and provides FastAPI dependency guards (`get_current_user`, `require_admin`).
-- **`app.py`**: FastAPI application exposing:
-  - `GET /health` — DB connectivity and policy status
-  - `GET /auth/users` — Admin-only sample user listing
-  - `POST /auth/login` — Token issuance for demo roles
-  - `GET /auth/me` — Validate token and return the authenticated identity and role
-  - `POST /scan` — Runs/returns automated PII classification report
-  - `GET /policies` & `PUT /policies/override` — Inspect RBAC rules and apply manual column tag overrides
-  - `POST /query` — Validates, rewrites, executes masked SQL, and logs audit event
-  - `GET /audit` — Fetches recent audit events for authenticated users
-  - `GET /integrity` — Computes a source database integrity snapshot
-- **`tickets_router.py`**: FastAPI router mounted under `/analytics/tickets`:
-  - `POST /analytics/tickets/predict` & `POST /analytics/tickets/predict/batch` — PII-scrubbed category prediction
-  - `GET /analytics/tickets/model/evaluation` & `POST /analytics/tickets/model/retrain` — Held-out metrics and Admin-only retraining
-  - `GET /analytics/tickets/trends` — RBAC-compliant volume, backlog, resolution latency, and time-series trends
-  - `GET /analytics/tickets/recent` — Masked recent tickets enriched with predicted category and sentiment
-  - `GET /analytics/tickets/report` — Combined analytics report in `json`, `markdown`, or `csv` format
+- **`crypto.py`**: Encrypt-then-MAC (`SHA256-CTR + HMAC-SHA256`) symmetric encryption for user emails and Company DB DSNs, plus credential redaction (`redact_dsn`).
+- **`user_store.py`**: SQLite `UserStore` managing hierarchical users (`Admin`, `Support`, `Analyst`), `STRICT_BOOTSTRAP_ONLY` + `ADMIN_BOOTSTRAP_PASSWORD` sync, manager assignments, clearance levels, and `revoked_tokens` (`jti`) persistence.
+- **`auth.py`**: JWT creation/revocation verification (`get_current_user`, `require_admin`) and legacy demo helpers.
+- **`app.py`**: FastAPI routes including:
+  - `GET /health` & `GET /health/detailed` — DB ping latency, audit hash chain, Ticket ML readiness, Company DB status, and 10-lakh scale guardrails
+  - `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`, `GET /auth/me`, `GET /auth/users`, `GET /admin/hierarchy`, `POST/PATCH /admin/users`, `POST /admin/tokens/revoke`
+  - `POST /scan`, `GET /policies`, `PUT/DELETE /policies/override`, `PUT /admin/policies/role`
+  - `POST /query` — Executes masked SQL via `MaskingEngine` (supports `connection_id` and returns `truncated` / `applied_limit`)
+  - `GET /audit`, `GET /audit/stats`, `GET /integrity`
+  - `GET/POST/DELETE /admin/connections`, `POST /admin/connections/{conn_id}/test`, `POST /admin/connections/probe` (SSRF check)
+  - `POST/GET /jobs/equivalence`, `POST /nlp/sentiment`, `POST /ai/chat`, `POST /ai/assist`
+- **`tickets_router.py`**: Routes under `/analytics/tickets/*` for predict, batch predict, evaluation (held-out + OOD), Admin retrain, trends, recent triage, and reports.
 
-## How It Helps & Links to Other Folders
-- Orchestrates [`../scanner/`](../scanner/README.md), [`../policy/`](../policy/README.md), [`../engine/`](../engine/README.md), [`../db/`](../db/README.md), and [`../audit/`](../audit/README.md).
-- Primary backend consumed by [`../../ui/`](../../ui/README.md) and [`../../tests/`](../../tests/README.md).
+## Links to Other Folders
+- Coordinates [`../scanner/`](../scanner/README.md), [`../policy/`](../policy/README.md), [`../engine/`](../engine/README.md), [`../db/`](../db/README.md), [`../privacy/`](../privacy/README.md), [`../ai/`](../ai/README.md), [`../analytics/`](../analytics/README.md), and [`../audit/`](../audit/README.md).

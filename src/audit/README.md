@@ -1,13 +1,15 @@
-# `src/audit/` — Isolated Audit Logger
+# `src/audit/` — Tamper-Evident Audit Logger & Live ML Anomaly Telemetry
 
 ## Aim & Role in Architecture
-Solves Root Cause **P3** (untracked access and maintenance drift across apps) while preserving **0 mutations** on the Saffron Bank database. Stores every allowed, masked, and blocked query event in a dedicated audit SQLite database (`audit_data/audit.db`) completely separate from the bank database.
+Solves accountability and compliance drift while preserving **0 mutations** on target banking tables. Records every auth attempt, SQL query, AI Agent call, policy edit, and equivalence job inside an isolated SHA256 hash-chained SQLite log (`audit_data/audit.db`) and runs live `IsolationForest` anomaly scoring over real platform telemetry.
 
 ## Files in This Folder
 - **`__init__.py`**: Exposes `AuditLogger` and `AuditEntry`.
-- **`logger.py`**: Initializes the isolated `audit_events` table and writes structured records: timestamp (UTC), username, role, backend dialect, raw SQL, rewritten SQL (or block reason), referenced tables/columns, PII tags triggered, decision (`ALLOWED` / `BLOCKED`), row count, and processing latency (`ms`).
+- **`logger.py`**:
+  - Maintains sequential SHA256 hash chaining (`prev_hash` -> `entry_hash`) and `verify_hash_chain()`.
+  - Logs `AUTH`, `SQL_QUERY`, `AI_BOT`, `USER_ADMIN`, `POLICY_CHANGE`, and `EQUIVALENCE_JOB` events with latency, risk score, tags triggered, and department hierarchy metadata.
+  - Computes real-time Admin statistics (`get_admin_statistics()`): `p50`/`p95` latency, `<50ms` SLA compliance, login success/failure totals, per-user activity (`by_user`), minute timelines, and live `IsolationForest` anomaly detection (`ml_telemetry`) using real events (zero synthetic graphs).
 
-## How It Helps & Links to Other Folders
+## Links to Other Folders
 - Uses `AUDIT_DB_PATH` from [`../../config/settings.py`](../../config/settings.py).
-- Called by [`../api/`](../api/README.md) after every query execution or policy block.
-- Surfaced in the Audit Log tab of [`../../ui/`](../../ui/README.md).
+- Consumed by [`../api/`](../api/README.md) and [`../../ui/app_pages/admin_stats.py`](../../ui/app_pages/admin_stats.py).
