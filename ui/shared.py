@@ -248,6 +248,20 @@ def authenticate_session(
     stores = get_embedded_stores()
     user_store: UserStore = stores["user_store"]
     audit_logger: AuditLogger = stores["audit_logger"]
+    try:
+        for _k, _v in st.secrets.items():
+            if isinstance(_v, (str, int, float, bool)):
+                os.environ[_k] = str(_v)
+    except Exception:
+        pass
+    admin_sec_pw = resolve_secret_value("ADMIN_BOOTSTRAP_PASSWORD")
+    if admin_sec_pw and len(admin_sec_pw) < 8:
+        raise MaskingEngineError(
+            "ADMIN_BOOTSTRAP_PASSWORD in Streamlit Secrets must be at least 8 characters.",
+            code="AUTH_CONFIG_INVALID",
+        )
+    if admin_sec_pw or resolve_secret_value("STRICT_BOOTSTRAP_ONLY"):
+        user_store.bootstrap_initial_accounts()
     user = user_store.authenticate(username, password)
     now_iso = datetime.now(timezone.utc).isoformat()
     if not user:
