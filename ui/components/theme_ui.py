@@ -1,4 +1,4 @@
-"""Theme resolution (Light / Dark) and polished UI surface helpers for Streamlit."""
+"""Minimalist theme resolution (Light / Dark) matching shadcn-dual tokens."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ ThemeMode = Literal["light", "dark"]
 
 def resolve_active_theme() -> ThemeMode:
     """Resolve active UI theme from explicit sidebar override or Streamlit context."""
-    override = st.session_state.get("ui_theme_mode", "Auto (Settings)")
+    override = st.session_state.get("ui_theme_mode", "Auto")
     if override == "Dark":
         return "dark"
     if override == "Light":
@@ -25,31 +25,31 @@ def resolve_active_theme() -> ThemeMode:
 
 def apply_theme_override_if_selected() -> ThemeMode:
     """
-    Keep native .streamlit/config.toml theming untouched in Auto mode; when the user
-    picks an explicit Light or Dark quick-switch in the sidebar, sync surface tokens.
+    Leave native .streamlit/config.toml theming untouched in Auto mode; when the user
+    picks an explicit Light or Dark switch in the sidebar, apply minimalist surface tokens.
     """
     mode = resolve_active_theme()
-    override = st.session_state.get("ui_theme_mode", "Auto (Settings)")
+    override = st.session_state.get("ui_theme_mode", "Auto")
     if override not in ("Light", "Dark"):
         return mode
 
     if mode == "dark":
-        bg = "#0B0C11"
-        sec = "#16171F"
-        sidebar_bg = "#0F1016"
-        text = "#E9E9F1"
-        muted = "#A4A5B8"
-        border = "#262833"
-        primary = "#5E5CE6"
+        bg = "#09090B"
+        sec = "#18181B"
+        sidebar_bg = "#09090B"
+        text = "#FAFAFA"
+        muted = "#A1A1AA"
+        border = "#27272A"
+        primary = "#3F3F46"
         scheme = "dark"
     else:
         bg = "#FFFFFF"
-        sec = "#F4F4F8"
-        sidebar_bg = "#FAFAFC"
-        text = "#14151C"
-        muted = "#5A5B6B"
-        border = "#E4E4EC"
-        primary = "#5B5BD6"
+        sec = "#FAFAFA"
+        sidebar_bg = "#FAFAFA"
+        text = "#09090B"
+        muted = "#71717A"
+        border = "#E4E4E7"
+        primary = "#18181B"
         scheme = "light"
 
     st.html(

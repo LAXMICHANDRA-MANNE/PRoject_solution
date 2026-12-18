@@ -1,10 +1,10 @@
-"""Interactive moving-light roadmap component tracking application architecture & problem resolution."""
+"""Minimalist hairline moving-light roadmap component for application flow & resolution tracking."""
 
 from __future__ import annotations
 
 import html
 from dataclasses import dataclass
-from typing import Dict, List, Sequence
+from typing import List, Sequence
 
 import streamlit as st
 
@@ -28,92 +28,77 @@ class RoadmapStage:
 SQL_PIPELINE_STAGES: List[RoadmapStage] = [
     RoadmapStage(
         step_num="01",
-        short_title="Identity & Threat",
-        title="Hierarchical JWT & Read-Only Boundary",
-        problem_resolved=(
-            "Stops unauthenticated access, privilege escalation, and source-DB mutations "
-            "(P1: shared operational DB exposure across Support, Analyst, and Admin)."
-        ),
+        short_title="Identity & scope",
+        title="Hierarchical JWT & read-only boundary",
+        problem_resolved="Prevents unauthenticated access, privilege escalation, and source-DB writes (P1).",
         mechanism=(
-            "PBKDF2-HMAC-SHA256 authentication issues HS256 JWTs carrying role, department, "
-            "manager, and clearance claims. Connectors enforce read-only sessions at connect time."
+            "PBKDF2-HMAC-SHA256 login issues HS256 JWTs with role, department, and clearance claims. "
+            "Database connectors enforce read-only sessions at connection time."
         ),
-        outcome_label="Source DB mutations",
-        outcome_value="0 (Read-Only)",
-        before_example="Direct DB login -> raw PAN, Aadhaar, card numbers, and balances exposed to every user.",
-        after_example="Signed JWT (role=Support, clearance=L1) + PRAGMA query_only / READ ONLY session.",
+        outcome_label="Source mutations",
+        outcome_value="0",
+        before_example="Shared DB credentials expose raw PAN, Aadhaar, and balances to all staff.",
+        after_example="Signed JWT (role=Support, L1) + read-only DB session.",
         module_ref="src/api/auth.py · src/db/connector.py",
     ),
     RoadmapStage(
         step_num="02",
-        short_title="PII Discovery",
-        title="Automated Metadata + Value PII Scanner",
-        problem_resolved=(
-            "Catches obfuscated and unstructured PII such as loan_applications.col_7 (PAN), "
-            "customers.pita_nm (parentage), and inline PII inside support_tickets (P2)."
-        ),
+        short_title="PII discovery",
+        title="Metadata + non-null value scanner",
+        problem_resolved="Detects obfuscated columns (loan_applications.col_7, pita_nm) and free-text PII (P2).",
         mechanism=(
-            "Combines regex column heuristics with non-null value sampling and domain validators "
-            "(Luhn card, Indian PAN, Aadhaar, US SSN, email, mobile, UPI ID) plus manual overrides."
+            "Combines column heuristics with non-null sampling and domain validators "
+            "(Luhn card, PAN, Aadhaar, SSN, email, mobile, UPI ID) plus Admin overrides."
         ),
-        outcome_label="Detection F1 score",
-        outcome_value="1.00 (120 cols)",
-        before_example="loan_applications.col_7 -> ambiguous name, missed by naive schema-name scanners.",
-        after_example="Non-null sampler validates PAN pattern -> tagged PII_GOV_ID (confidence 1.00).",
+        outcome_label="Detection F1",
+        outcome_value="1.00",
+        before_example="loan_applications.col_7 missed by column-name-only scanners.",
+        after_example="Value sampling validates PAN format -> tagged PII_GOV_ID.",
         module_ref="src/scanner/detector.py · config/pii_rules.yaml",
     ),
     RoadmapStage(
         step_num="03",
-        short_title="AST Guard",
-        title="SQLGlot AST Validator & Inference Shield",
-        problem_resolved=(
-            "Blocks SQL injection, stacked queries, DDL/DML, system catalog probing, and indirect "
-            "inference attacks (WHERE curr_bal > 100000, LIKE 'A%', SUBSTR, positional ORDER BY 1)."
-        ),
+        short_title="AST guard",
+        title="SQLGlot validator & inference shield",
+        problem_resolved="Blocks SQLi, stacked DDL/DML, system tables, and inference probes on masked columns.",
         mechanism=(
-            "Parses SQL into a single-statement AST, expands SELECT * explicitly, and walks CTEs, "
-            "subqueries, HAVING, ORDER BY, JOIN, and expressions against Deny-by-Default RBAC rules."
+            "Parses SQL into a single-statement AST, expands SELECT *, and blocks WHERE, LIKE, "
+            "SUBSTR, HAVING, and positional ORDER BY probes against restricted columns."
         ),
-        outcome_label="Attack cases blocked",
-        outcome_value="100% tested",
+        outcome_label="Tested probes blocked",
+        outcome_value="100%",
         before_example="SELECT customer_id FROM kyc_records WHERE pan_no LIKE 'OFSP%'",
-        after_example="403 FILTER_ON_MASKED_FORBIDDEN — raw PAN literal scrubbed before audit storage.",
+        after_example="403 FILTER_ON_MASKED_FORBIDDEN — raw PAN scrubbed in audit log.",
         module_ref="src/engine/validator.py · src/engine/guard.py",
     ),
     RoadmapStage(
         step_num="04",
-        short_title="Dynamic Masking",
-        title="Dialect-Aware AST Rewriting & Text Scrubbing",
-        problem_resolved=(
-            "Eliminates hardcoded per-app masking drift (P3) while preserving join/group parity "
-            "for Analysts and troubleshooting suffixes for Support across SQLite, Postgres, and MySQL."
-        ),
+        short_title="Dynamic masking",
+        title="Dialect-aware AST rewriting & scrubbing",
+        problem_resolved="Eliminates per-app masking drift across SQLite, PostgreSQL, and MySQL (P3).",
         mechanism=(
-            "Rewrites AST projections to PARTIAL masks (Support), deterministic HMAC-SHA256 tokens "
-            "(Analyst), REDACT/GENERALIZE bands, or inline JSON/free-text regex scrubbing."
+            "Rewrites AST projections to partial masks (Support), deterministic HMAC-SHA256 tokens "
+            "(Analyst), redaction/bands, or inline free-text and JSON scrubbing."
         ),
         outcome_label="Median added overhead",
-        outcome_value="7.82 ms (<50ms)",
+        outcome_value="7.82 ms",
         before_example="mob_no: 9876543210 | card_no: 4111222233331111 | curr_bal: 485000",
-        after_example="Support: XXXXXX3210 / 4111-XXXX-XXXX-1111 / [REDACTED] | Analyst: tok_a91f...",
+        after_example="Support: XXXXXX3210 / 4111-XXXX-XXXX-1111 / [REDACTED]",
         module_ref="src/engine/rewriter.py · src/engine/text_scrubber.py",
     ),
     RoadmapStage(
         step_num="05",
-        short_title="Ticket ML & Audit",
-        title="Ticket Classification, Trends & Hash-Chained Audit",
-        problem_resolved=(
-            "Resolves manual support ticket categorization across 17 BFSI queues while guaranteeing "
-            "every query, prediction, and AI interaction leaves a tamper-evident Who/Why/What/When trail."
-        ),
+        short_title="Ticket ML & audit",
+        title="Category prediction, trends & hash-chained audit",
+        problem_resolved="Automates 17-queue support triage and records a tamper-evident Who/Why/What/When log.",
         mechanism=(
-            "TF-IDF + Logistic Regression predicts ticket categories on PII-scrubbed text; "
-            "MaskingEngine powers trend/backlog analytics; AuditLogger chains records with SHA-256."
+            "TF-IDF + Logistic Regression scores PII-scrubbed ticket text; MaskingEngine drives trend "
+            "reporting; AuditLogger links every event in a SHA-256 hash chain."
         ),
-        outcome_label="Ticket model accuracy",
-        outcome_value="100.0% (600 held-out)",
-        before_example="3,000 unprioritized tickets + unlogged ad-hoc queries.",
-        after_example="Predicted category + urgency triage + SHA-256 verified audit_data/audit.db.",
+        outcome_label="Held-out accuracy",
+        outcome_value="100.0%",
+        before_example="3,000 unprioritized tickets and unlogged ad-hoc queries.",
+        after_example="Suggested queue + trend metrics + SHA-256 verified audit.db.",
         module_ref="src/analytics/ticket_service.py · src/audit/logger.py",
     ),
 ]
@@ -121,155 +106,72 @@ SQL_PIPELINE_STAGES: List[RoadmapStage] = [
 TICKET_PIPELINE_STAGES: List[RoadmapStage] = [
     RoadmapStage(
         step_num="01",
-        short_title="CSV & DB Source",
-        title="3,000 Synthetic BFSI Support Tickets",
-        problem_resolved=(
-            "Handles 17 distinct banking queues, 6 contact channels, and 181 open/in-progress tickets "
-            "that contain embedded PAN, card, phone, and account PII inside free-text notes."
-        ),
+        short_title="Source split",
+        title="3,000 tickets grouped by normalized text",
+        problem_resolved="Prevents duplicate-text train/test leakage across 17 BFSI support queues.",
         mechanism=(
-            "Deduplicates normalized message groups using 5-fold StratifiedGroupKFold so identical "
-            "texts never leak across training and held-out evaluation splits."
+            "Uses 5-fold StratifiedGroupKFold grouped by normalized ticket_text so identical wording "
+            "stays in a single split."
         ),
-        outcome_label="Source rows",
-        outcome_value="3,000 tickets",
-        before_example="2,984 unique texts across 3,000 rows risking train/test leakage.",
-        after_example="2,400 train / 600 held-out grouped by normalized ticket_text.",
-        module_ref="analytics/train_ticket_classifier.py · docs/SUPPORT_TICKET_ANALYSIS.md",
+        outcome_label="Dataset size",
+        outcome_value="3,000 rows",
+        before_example="2,984 unique messages across 3,000 rows.",
+        after_example="2,400 train / 600 held-out evaluation split.",
+        module_ref="analytics/train_ticket_classifier.py",
     ),
     RoadmapStage(
         step_num="02",
-        short_title="PII Scrubbing",
-        title="Zero-Leakage Inline Scrubbing Before Scoring",
-        problem_resolved=(
-            "Prevents customer mobile numbers, PANs, or card numbers inside ticket messages from "
-            "leaking into prediction responses, sentiment tables, or audit trails."
-        ),
-        mechanism=(
-            "Applies role-aware scrub_text_value() before vectorizing and scoring, keeping domain "
-            "intent tokens intact while masking embedded financial/gov IDs."
-        ),
-        outcome_label="Raw PII exposed",
+        short_title="PII scrubbing",
+        title="Inline redaction before scoring",
+        problem_resolved="Stops embedded PAN, card, and mobile numbers from leaking into responses or logs.",
+        mechanism="Runs role-aware scrub_text_value() before TF-IDF feature extraction.",
+        outcome_label="Leaked PII",
         outcome_value="0 fields",
         before_example="'My card 4111-2222-3333-1111 was stolen, call 9876543210'",
         after_example="'My card 4111-XXXX-XXXX-1111 was stolen, call XXXXXX3210'",
-        module_ref="src/analytics/ticket_service.py · src/engine/text_scrubber.py",
+        module_ref="src/analytics/ticket_service.py",
     ),
     RoadmapStage(
         step_num="03",
-        short_title="TF-IDF + LR",
-        title="N-Gram Vectorization & Balanced Classifier",
-        problem_resolved=(
-            "Accurately separates rare queues like NRI/FATCA (36 tickets) alongside high-volume "
-            "queues like UPI - Failed Transaction (327) and KYC - Update (315)."
-        ),
+        short_title="Classifier",
+        title="TF-IDF (1–2 grams) + Logistic Regression",
+        problem_resolved="Separates low-support queues like NRI/FATCA alongside high-volume UPI/KYC queues.",
         mechanism=(
-            "TF-IDF (1–2 n-grams, sublinear TF) + balanced LogisticRegression augmented with 68 "
-            "weighted natural-language examples in analytics/category_examples.json."
+            "Sublinear TF-IDF with balanced class weights and 68 weighted phrasing examples."
         ),
-        outcome_label="Macro F1 vs baseline",
-        outcome_value="1.000 (vs 0.011)",
-        before_example="Majority baseline achieves 10.8% accuracy and ignores minority queues.",
-        after_example="1.000 held-out accuracy and 1.000 macro F1 across all 17 categories.",
-        module_ref="analytics/category_examples.json · analytics/artifacts/",
+        outcome_label="Macro F1",
+        outcome_value="1.000",
+        before_example="Majority baseline: 10.8% accuracy.",
+        after_example="Held-out accuracy 100.0%, macro F1 1.000.",
+        module_ref="analytics/category_examples.json",
     ),
     RoadmapStage(
         step_num="04",
-        short_title="Trends & Backlog",
-        title="RBAC-Protected Volume & Resolution Latency",
-        problem_resolved=(
-            "Surfaces backlog bottlenecks (181 open/in-progress) and resolution time intervals "
-            "(113.30h median, 214.91h p90) without exposing raw customer identifiers."
-        ),
+        short_title="Trends",
+        title="RBAC-safe volume & latency summaries",
+        problem_resolved="Tracks open backlog (181) and resolution intervals (113.30h median) safely.",
         mechanism=(
-            "Executes read-only queries via MaskingEngine, filtering by date, channel, priority, "
-            "status, and category across day/week/month time-series buckets."
+            "Executes read-only SQL through MaskingEngine and aggregates day/week/month buckets."
         ),
-        outcome_label="Median resolution",
-        outcome_value="113.30 hrs",
-        before_example="Static CSV counts with no live date-bucket or RBAC filtering.",
-        after_example="Live /analytics/tickets/trends across SQLite, Postgres, and MySQL.",
-        module_ref="src/analytics/ticket_service.py · src/api/tickets_router.py",
+        outcome_label="Median elapsed",
+        outcome_value="113.30 h",
+        before_example="Static CSV summary with no live date or channel filtering.",
+        after_example="GET /analytics/tickets/trends across all dialects.",
+        module_ref="src/analytics/ticket_service.py",
     ),
     RoadmapStage(
         step_num="05",
-        short_title="Reporting APIs",
-        title="Triage, Evaluation & CSV-Safe Executive Reports",
-        problem_resolved=(
-            "Delivers unified JSON, Markdown, and formula-injection-safe CSV reports plus Admin-only "
-            "model retraining over authenticated REST endpoints."
-        ),
-        mechanism=(
-            "Combines trend aggregations, model evaluation lift, and sentiment-enriched sample triage "
-            "with CWE-1236 formula neutralization and audit logging."
-        ),
-        outcome_label="Export formats",
+        short_title="Reporting",
+        title="Triage, evaluation & safe exports",
+        problem_resolved="Delivers JSON, Markdown, and formula-safe CSV reports behind JWT auth.",
+        mechanism="Combines trends, model metrics, and sentiment triage with CWE-1236 CSV protection.",
+        outcome_label="Formats",
         outcome_value="JSON · MD · CSV",
-        before_example="Manual notebook scripts disconnected from gateway RBAC.",
+        before_example="Standalone notebook outputs with no RBAC.",
         after_example="GET /analytics/tickets/report?format=json|markdown|csv",
-        module_ref="src/api/tickets_router.py · tests/test_ticket_analytics.py",
+        module_ref="src/api/tickets_router.py",
     ),
 ]
-
-
-def render_hero_banner(
-    *,
-    eyebrow: str,
-    headline: str,
-    subheadline: str,
-    badges: Sequence[str] = (),
-) -> None:
-    """Render a crisp Light/Dark adaptive hero banner via st.html."""
-    is_dark = resolve_active_theme() == "dark"
-    if is_dark:
-        bg = "linear-gradient(135deg, rgba(94,92,230,0.18) 0%, rgba(20,160,140,0.12) 100%)"
-        border = "rgba(163,166,255,0.24)"
-        eyebrow_col = "#A3A6FF"
-        title_col = "#F3F4FA"
-        sub_col = "#B7B9CC"
-        pill_bg = "rgba(255,255,255,0.07)"
-        pill_border = "rgba(255,255,255,0.14)"
-        pill_txt = "#E4E6F4"
-    else:
-        bg = "linear-gradient(135deg, rgba(91,91,214,0.09) 0%, rgba(15,157,138,0.08) 100%)"
-        border = "rgba(91,91,214,0.22)"
-        eyebrow_col = "#4A49BE"
-        title_col = "#14151C"
-        sub_col = "#4B4D5C"
-        pill_bg = "rgba(255,255,255,0.85)"
-        pill_border = "rgba(91,91,214,0.20)"
-        pill_txt = "#26283A"
-
-    pills_html = "".join(
-        f'<span style="display:inline-flex;align-items:center;padding:4px 10px;'
-        f'border-radius:999px;font-size:12px;font-weight:500;'
-        f'background:{pill_bg};border:1px solid {pill_border};color:{pill_txt};">'
-        f"{html.escape(b)}</span>"
-        for b in badges
-    )
-
-    st.html(
-        f"""
-        <div style="
-            background:{bg};
-            border:1px solid {border};
-            border-radius:16px;
-            padding:22px 26px;
-            margin-bottom:8px;
-        ">
-            <div style="font-size:12px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:{eyebrow_col};margin-bottom:6px;">
-                {html.escape(eyebrow)}
-            </div>
-            <div style="font-size:26px;font-weight:700;line-height:1.25;color:{title_col};margin-bottom:8px;">
-                {html.escape(headline)}
-            </div>
-            <div style="font-size:14px;line-height:1.55;color:{sub_col};max-width:860px;margin-bottom:{'14px' if pills_html else '0'};">
-                {html.escape(subheadline)}
-            </div>
-            {f'<div style="display:flex;flex-wrap:wrap;gap:8px;">{pills_html}</div>' if pills_html else ''}
-        </div>
-        """
-    )
 
 
 def _render_moving_light_track(
@@ -277,66 +179,68 @@ def _render_moving_light_track(
     active_idx: int,
     track_id: str,
 ) -> None:
-    """Render pure-CSS animated moving-light pipeline track adapting to Light/Dark mode."""
+    """Render a restrained, minimalist 2px hairline track with a subtle gliding light pulse."""
     is_dark = resolve_active_theme() == "dark"
     progress_pct = (active_idx / max(1, len(stages) - 1)) * 100.0
 
     if is_dark:
-        card_bg = "#13141C"
-        card_border = "#262836"
-        rail_bg = "#272A3A"
-        accent = "#6E6AE8"
-        glow = "#34D399"
-        title_col = "#ECEEF8"
-        muted_col = "#8E92A8"
-        done_bg = "#14A08C"
-        idle_bg = "#1E202E"
-        idle_border = "#33364B"
+        surface = "#111114"
+        border = "#27272A"
+        rail_bg = "#27272A"
+        rail_fill = "#E4E4E7"
+        light_beam = "linear-gradient(90deg, transparent, rgba(96,165,250,0.75), #FFFFFF, transparent)"
+        active_bg = "#FAFAFA"
+        active_fg = "#09090B"
+        done_bg = "#27272A"
+        done_fg = "#FAFAFA"
+        idle_bg = "#09090B"
+        idle_fg = "#71717A"
+        text_primary = "#FAFAFA"
+        text_muted = "#A1A1AA"
     else:
-        card_bg = "#F9F9FC"
-        card_border = "#E2E3EE"
-        rail_bg = "#DFE1EE"
-        accent = "#5B5BD6"
-        glow = "#0F9D8A"
-        title_col = "#14151C"
-        muted_col = "#5A5B6B"
-        done_bg = "#0F9D8A"
+        surface = "#FAFAFA"
+        border = "#E4E4E7"
+        rail_bg = "#E4E4E7"
+        rail_fill = "#18181B"
+        light_beam = "linear-gradient(90deg, transparent, rgba(37,99,235,0.65), #18181B, transparent)"
+        active_bg = "#18181B"
+        active_fg = "#FFFFFF"
+        done_bg = "#F4F4F5"
+        done_fg = "#18181B"
         idle_bg = "#FFFFFF"
-        idle_border = "#C9CCE0"
+        idle_fg = "#A1A1AA"
+        text_primary = "#09090B"
+        text_muted = "#71717A"
 
     nodes_html: List[str] = []
     for idx, stg in enumerate(stages):
         is_done = idx < active_idx
         is_active = idx == active_idx
         if is_active:
-            circle_style = (
-                f"background:{accent};color:#FFFFFF;border:2px solid {glow};"
-                f"box-shadow:0 0 0 5px rgba(91,91,214,0.22), 0 0 18px {glow};"
-                f"animation:roadmapPulse_{track_id} 2.2s ease-in-out infinite;"
-            )
-            label_col = title_col
-            label_weight = "700"
+            circle = f"background:{active_bg};color:{active_fg};border:1px solid {active_bg};"
+            lbl_col = text_primary
+            lbl_wt = "600"
         elif is_done:
-            circle_style = f"background:{done_bg};color:#FFFFFF;border:2px solid {done_bg};"
-            label_col = title_col
-            label_weight = "600"
+            circle = f"background:{done_bg};color:{done_fg};border:1px solid {rail_fill};"
+            lbl_col = text_primary
+            lbl_wt = "500"
         else:
-            circle_style = f"background:{idle_bg};color:{muted_col};border:2px solid {idle_border};"
-            label_col = muted_col
-            label_weight = "500"
+            circle = f"background:{idle_bg};color:{idle_fg};border:1px solid {border};"
+            lbl_col = text_muted
+            lbl_wt = "400"
 
-        badge_txt = "✓" if is_done else html.escape(stg.step_num)
+        mark = "✓" if is_done else html.escape(stg.step_num)
         nodes_html.append(
             f"""
-            <div style="display:flex;flex-direction:column;align-items:center;flex:1;min-width:110px;position:relative;z-index:2;">
-                <div style="width:38px;height:38px;border-radius:999px;display:flex;align-items:center;justify-content:center;
-                            font-size:13px;font-weight:700;transition:all 0.25s ease;{circle_style}">
-                    {badge_txt}
+            <div style="display:flex;flex-direction:column;align-items:center;flex:1;min-width:96px;position:relative;z-index:2;">
+                <div style="width:28px;height:28px;border-radius:999px;display:flex;align-items:center;justify-content:center;
+                            font-family:'JetBrains Mono',monospace;font-size:11px;font-weight:600;{circle}">
+                    {mark}
                 </div>
-                <div style="margin-top:8px;font-size:12px;font-weight:{label_weight};color:{label_col};text-align:center;line-height:1.3;">
+                <div style="margin-top:8px;font-size:12px;font-weight:{lbl_wt};color:{lbl_col};text-align:center;line-height:1.3;">
                     {html.escape(stg.short_title)}
                 </div>
-                <div style="font-size:11px;color:{muted_col};text-align:center;margin-top:2px;">
+                <div style="font-size:11px;color:{text_muted};text-align:center;margin-top:2px;">
                     {html.escape(stg.outcome_value)}
                 </div>
             </div>
@@ -346,25 +250,19 @@ def _render_moving_light_track(
     st.html(
         f"""
         <style>
-        @keyframes travelLight_{track_id} {{
-            0%   {{ left: 0%; opacity: 0.15; }}
-            12%  {{ opacity: 1; }}
-            88%  {{ opacity: 1; }}
-            100% {{ left: calc(100% - 76px); opacity: 0.15; }}
-        }}
-        @keyframes roadmapPulse_{track_id} {{
-            0%, 100% {{ transform: scale(1); }}
-            50%      {{ transform: scale(1.09); }}
+        @keyframes glideLight_{track_id} {{
+            0%   {{ left: 0%; opacity: 0; }}
+            15%  {{ opacity: 1; }}
+            85%  {{ opacity: 1; }}
+            100% {{ left: calc(100% - 64px); opacity: 0; }}
         }}
         </style>
-        <div style="background:{card_bg};border:1px solid {card_border};border-radius:16px;padding:22px 18px 18px 18px;margin-bottom:8px;">
-            <div style="position:relative;display:flex;justify-content:space-between;align-items:flex-start;gap:8px;overflow-x:auto;padding-top:4px;">
-                <div style="position:absolute;top:22px;left:10%;right:10%;height:4px;background:{rail_bg};border-radius:999px;z-index:1;overflow:hidden;">
-                    <div style="width:{progress_pct:.1f}%;height:100%;background:linear-gradient(90deg,{done_bg},{accent});border-radius:999px;transition:width 0.35s ease;"></div>
-                    <div style="position:absolute;top:-2px;width:76px;height:8px;border-radius:999px;
-                                background:linear-gradient(90deg,transparent,{glow},#FFFFFF,{accent},transparent);
-                                filter:drop-shadow(0 0 8px {glow});
-                                animation:travelLight_{track_id} 3.4s linear infinite;"></div>
+        <div style="background:{surface};border:1px solid {border};border-radius:8px;padding:18px 14px 14px 14px;margin-bottom:6px;">
+            <div style="position:relative;display:flex;justify-content:space-between;align-items:flex-start;gap:6px;overflow-x:auto;">
+                <div style="position:absolute;top:14px;left:10%;right:10%;height:2px;background:{rail_bg};border-radius:999px;z-index:1;overflow:hidden;">
+                    <div style="width:{progress_pct:.1f}%;height:100%;background:{rail_fill};transition:width 0.3s ease;"></div>
+                    <div style="position:absolute;top:0;width:64px;height:2px;background:{light_beam};
+                                animation:glideLight_{track_id} 3.2s linear infinite;"></div>
                 </div>
                 {''.join(nodes_html)}
             </div>
@@ -379,13 +277,14 @@ def render_moving_light_roadmap(
     key_prefix: str = "home_roadmap",
     compact: bool = False,
 ) -> None:
-    """Render interactive stage selector + animated moving-light track + problem resolution detail."""
+    """Render minimalist stage selector, hairline moving-light track, and stage detail."""
     options = [f"{s.step_num} · {s.short_title}" for s in stages]
     selected_label = st.segmented_control(
-        "Inspect pipeline stage",
+        "Stage",
         options=options,
         default=options[0],
         required=True,
+        label_visibility="collapsed",
         key=f"{key_prefix}_stage",
     )
     active_idx = options.index(selected_label) if selected_label in options else 0
@@ -396,13 +295,12 @@ def render_moving_light_roadmap(
     left, right = st.columns([1.6, 1], vertical_alignment="top")
     with left:
         with st.container(border=True, height="stretch"):
-            st.markdown(f"**Stage {stage.step_num}: {stage.title}**")
-            st.markdown(f":blue-badge[Resolving] {stage.problem_resolved}")
-            st.write(stage.mechanism)
-            st.caption(f"Modules: `{stage.module_ref}`")
+            st.markdown(f"**{stage.step_num} · {stage.title}**")
+            st.write(stage.problem_resolved)
+            if not compact:
+                st.caption(stage.mechanism)
+            st.caption(f"`{stage.module_ref}`")
     with right:
         with st.container(border=True, height="stretch"):
             st.metric(stage.outcome_label, stage.outcome_value, border=False)
-            if not compact:
-                st.caption("Before -> After")
             st.code(f"Before: {stage.before_example}\nAfter:  {stage.after_example}", language="text")

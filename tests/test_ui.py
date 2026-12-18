@@ -111,7 +111,7 @@ def test_streamlit_ticket_analytics_and_roadmap_interactions() -> None:
     at.switch_page(str(PROJECT_ROOT / "ui" / "app_pages" / "roadmap.py")).run()
     assert not at.exception
     track_ctrl = next(bg for bg in at.get("button_group") if bg.key == "roadmap_track_choice")
-    track_ctrl.set_value("Support ticket ML & reporting").run()
+    track_ctrl.set_value("Support ticket ML").run()
     assert not at.exception
 
     # Ticket analytics page: predict a category, inspect trends & evaluation
