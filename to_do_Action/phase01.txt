@@ -1,0 +1,64 @@
+# The <50.ms application BFSI
+
+To Add and implement → 
+
+right bottom → AI BOT summarizes automator 
+
+authentication-level Hierarcherial login system with only admin accounts creating the users or data accesssing employees
+
+AI/ML metrics → [Algorithms & Pipelines Automation]
+
+> → insights |
+> 
+> 
+> support system PII Level detections 
+> 
+> detects accounts Loan’s etc
+> 
+> Analyst→
+> 
+> insights 
+> 
+> Admin →
+> 
+> hierarcherial of view of who,why,what when which also admin  login system with only admin accounts creating the users deciding the rules or data accesssing employeee
+> 
+
+Modifications
+
+1. search bar filter sections selecting the quick finding along with query 
+2. In admin level login need have to have full page statistics website statistics usages cases of the applicatoin we developing a visualizations and all other neccessary requirements 
+3. UI/UX →→→ full transformation and modification 
+4. ML alogrithm for |
+
+> Pattern based PII Detection
+> 
+
+> contextual & high Precision entity
+> 
+
+> Cryptographic Pseudonymization
+> 
+
+> Hierarcherial Generatization & data
+> 
+
+> Equivalence Partitioning
+> 
+
+> Attribute Diversity & Advanced Risk
+> 
+
+NLP → Parsing understanding treating Sentimental analysis and understanding 
+
+A strict AST Validator | 
+
+GaurdRails and AI Agent data 
+
+ To follow 
+
+→ AI rules and jail breaking and other things which should be done → multi Compatiable and Integratable 
+
+→ allowing like a company database connection to our website such that they maintain things Equivalence jobs to be done 
+
+→ AI Agent only has ready only databse but not view level such as not modification manipulation and other architectures in it

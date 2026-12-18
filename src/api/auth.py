@@ -1,56 +1,26 @@
-"""JWT authentication and PBKDF2-verified demo user registry backed by B1 data/users.csv."""
+"""JWT authentication, hierarchical employee claims, and PBKDF2-verified user store."""
 
 from __future__ import annotations
 
 import csv
-import hashlib
-import hmac
 import os
-from dataclasses import dataclass
+import secrets
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 import jwt
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from config.settings import USERS_CSV_PATH, settings
+from src.api.user_store import UserAccount, UserStore, hash_password, verify_password
 
 _bearer_scheme = HTTPBearer(auto_error=False)
-_PBKDF2_ITERATIONS = 100_000
-
-
-@dataclass(frozen=True)
-class UserAccount:
-    """Authenticated user identity and assigned RBAC role."""
-
-    username: str
-    display_name: str
-    role: str
-    email: str
-
-
-def _hash_password(password: str, salt: bytes) -> str:
-    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, _PBKDF2_ITERATIONS)
-    return f"{salt.hex()}${dk.hex()}"
-
-
-def verify_password(password: str, stored_hash: str) -> bool:
-    """Constant-time PBKDF2-HMAC-SHA256 verification."""
-    if "$" not in stored_hash:
-        return False
-    salt_hex, expected_hex = stored_hash.split("$", 1)
-    try:
-        salt = bytes.fromhex(salt_hex)
-    except ValueError:
-        return False
-    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, _PBKDF2_ITERATIONS)
-    return hmac.compare_digest(dk.hex(), expected_hex)
 
 
 def load_demo_users(csv_path: Optional[Path] = None) -> Dict[str, UserAccount]:
-    """Load sample application users from the organiser-provided users.csv."""
+    """Load sample application users from the organiser-provided users.csv (bootstrap helper)."""
     target = csv_path or USERS_CSV_PATH
     users: Dict[str, UserAccount] = {}
     if not target.exists():
@@ -72,8 +42,8 @@ def build_demo_credential_store(csv_path: Optional[Path] = None) -> Dict[str, st
     """
     Build salted PBKDF2 password hashes for loaded demo users.
 
-    Note: In production, credentials must come from an enterprise IdP/SSO or
-    directory service rather than a seeded demo CSV.
+    Retained for backward-compatible bootstrap validation; production mode
+    requires unique per-account password secrets.
     """
     users = load_demo_users(csv_path)
     default_pw = settings.demo_user_password
@@ -86,38 +56,102 @@ def build_demo_credential_store(csv_path: Optional[Path] = None) -> Dict[str, st
                 f"APP_ENV=production requires a unique DEMO_PW_{uname.upper()} secret for every demo account."
             )
         raw_pw = env_override if env_override else default_pw
-        creds[uname] = _hash_password(raw_pw, os.urandom(16))
+        creds[uname] = hash_password(raw_pw, os.urandom(16))
     return creds
 
 
-def create_access_token(user: UserAccount) -> str:
-    """Issue a signed HS256 JWT carrying user identity and role claims."""
+def _build_token_payload(
+    user: UserAccount,
+    token_type: str,
+    exp_minutes: int,
+    jti: Optional[str] = None,
+) -> Dict[str, Any]:
     now = datetime.now(timezone.utc)
-    payload = {
+    return {
         "sub": user.username,
         "role": user.role,
         "display_name": user.display_name,
         "email": user.email,
+        "department": user.department,
+        "manager_username": user.manager_username,
+        "clearance_level": user.clearance_level,
+        "purpose_scope": user.purpose_scope,
+        "token_type": token_type,
+        "jti": jti or secrets.token_hex(16),
         "iat": int(now.timestamp()),
-        "exp": int((now + timedelta(minutes=settings.jwt_exp_minutes)).timestamp()),
+        "exp": int((now + timedelta(minutes=exp_minutes)).timestamp()),
     }
+
+
+def create_access_token(user: UserAccount, jti: Optional[str] = None) -> str:
+    """Issue a signed HS256 JWT carrying user identity, role, and hierarchy claims."""
+    payload = _build_token_payload(
+        user=user,
+        token_type="access",
+        exp_minutes=settings.jwt_exp_minutes,
+        jti=jti,
+    )
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
 
 
-def decode_access_token(token: str) -> UserAccount:
-    """Validate JWT signature and expiry and reconstruct UserAccount."""
+def create_refresh_token(user: UserAccount, jti: Optional[str] = None) -> str:
+    """Issue a signed HS256 JWT refresh token."""
+    payload = _build_token_payload(
+        user=user,
+        token_type="refresh",
+        exp_minutes=settings.jwt_refresh_exp_minutes,
+        jti=jti,
+    )
+    return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
+
+
+def decode_token_claims(
+    token: str,
+    *,
+    expected_type: str = "access",
+    user_store: Optional[UserStore] = None,
+) -> tuple[UserAccount, Dict[str, Any]]:
+    """Validate JWT signature, token_type, expiry, revocation status, and active account."""
     try:
         payload = jwt.decode(
             token,
             settings.jwt_secret,
             algorithms=[settings.jwt_algorithm],
         )
-        return UserAccount(
-            username=str(payload["sub"]),
+        token_type = str(payload.get("token_type", "access"))
+        if token_type != expected_type:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail=f"Invalid token type '{token_type}'; expected '{expected_type}'.",
+            )
+        jti = str(payload.get("jti", ""))
+        username = str(payload["sub"])
+        if user_store is not None:
+            if jti and user_store.is_token_revoked(jti):
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Token has been revoked. Please sign in again.",
+                )
+            stored_user = user_store.get_user(username)
+            if stored_user is not None:
+                if not stored_user.is_active:
+                    raise HTTPException(
+                        status_code=status.HTTP_401_UNAUTHORIZED,
+                        detail="Account has been deactivated by an administrator.",
+                    )
+                return stored_user, payload
+
+        account = UserAccount(
+            username=username,
             role=str(payload["role"]),
-            display_name=str(payload.get("display_name", payload["sub"])),
+            display_name=str(payload.get("display_name", username)),
             email=str(payload.get("email", "")),
+            department=str(payload.get("department", "General")),
+            manager_username=payload.get("manager_username"),
+            clearance_level=int(payload.get("clearance_level", 1)),
+            purpose_scope=str(payload.get("purpose_scope", "Standard BFSI Operations")),
         )
+        return account, payload
     except jwt.PyJWTError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -125,7 +159,14 @@ def decode_access_token(token: str) -> UserAccount:
         ) from exc
 
 
+def decode_access_token(token: str, user_store: Optional[UserStore] = None) -> UserAccount:
+    """Validate JWT signature and expiry and reconstruct UserAccount."""
+    account, _ = decode_token_claims(token, expected_type="access", user_store=user_store)
+    return account
+
+
 def get_current_user(
+    request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer_scheme),
 ) -> UserAccount:
     """FastAPI dependency extracting the authenticated user from Bearer JWT."""
@@ -134,7 +175,15 @@ def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Missing Authorization Bearer token.",
         )
-    return decode_access_token(credentials.credentials)
+    state = getattr(request.app.state, "masking_state", None)
+    user_store = getattr(state, "user_store", None) if state else None
+    account, claims = decode_token_claims(
+        credentials.credentials,
+        expected_type="access",
+        user_store=user_store,
+    )
+    request.state.jwt_claims = claims
+    return account
 
 
 def require_admin(user: UserAccount = Depends(get_current_user)) -> UserAccount:

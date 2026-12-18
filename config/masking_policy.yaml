@@ -4,6 +4,7 @@
 #   RAW        - Return original stored value
 #   PARTIAL    - Keep configured prefix/suffix characters and mask middle
 #   HASH       - Deterministic HMAC-SHA256 hex token (preserves join/group parity)
+#   GENERALIZE - Hierarchical domain generalization (bands, year, prefix)
 #   REDACT     - Replace with static placeholder string
 #   SCRUB_TEXT - Inline regex masking of embedded PII inside free-text/JSON
 #   DENY       - Reject or replace unknown/unauthorized fields
@@ -41,6 +42,24 @@ partial_formats:
     keep_first: 0
     keep_last: 4
     mask_char: "X"
+
+generalize_rules:
+  PII_IDENTITY:
+    strategy: "year_only"      # DOB / date -> YYYY
+  PII_CONTACT:
+    strategy: "prefix_3"       # Pincode/ZIP -> 560***
+  FINANCIAL_CONFIDENTIAL:
+    strategy: "numeric_band"   # Financial amounts -> tiered brackets
+    bands:
+      - max: 100000
+        label: "<1L"
+      - max: 500000
+        label: "1L-5L"
+      - max: 2500000
+        label: "5L-25L"
+      - label: "25L+"
+  PUBLIC_NON_PII:
+    strategy: "identity"
 
 roles:
   Admin:

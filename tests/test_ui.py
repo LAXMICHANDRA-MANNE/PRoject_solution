@@ -1,4 +1,4 @@
-"""Streamlit UI verification tests using st.testing.v1.AppTest."""
+"""Streamlit UI verification tests using st.testing.v1.AppTest under strict JWT authentication."""
 
 from __future__ import annotations
 
@@ -11,29 +11,44 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from config.settings import settings
 
-def test_streamlit_app_renders_and_runs_query_across_roles() -> None:
+
+def _login_app(at: AppTest, username: str = "admin_anita", password: str = settings.demo_user_password) -> AppTest:
+    at.text_input(key="login_username").set_value(username)
+    at.text_input(key="login_password").set_value(password)
+    at.text_input(key="login_purpose").set_value("Automated UI verification")
+    at.button(key="FormSubmitter:site_login_form-Sign in with JWT").click().run()
+    return at
+
+
+def test_streamlit_enforces_strict_login_gate_and_runs_query() -> None:
     at = AppTest.from_file(str(PROJECT_ROOT / "streamlit_app.py"), default_timeout=15).run()
     assert not at.exception
     assert not at.error
+    # Unauthenticated landing page must show login form and NOT expose query execution button.
+    assert len(at.text_input) >= 2
+    assert not any(b.key == "run_query_btn" for b in at.button)
 
-    # Execute default preset query as Admin.
+    _login_app(at, "admin_anita")
+    assert not at.exception
+    assert not at.error
+
+    # Execute default preset query on Query console & search page.
     at.button(key="run_query_btn").click().run()
     assert not at.exception
     assert not at.error
     assert len(at.dataframe) >= 1
 
-    # Switch to Support role and run 3-role comparison.
-    support_opt = next(o for o in at.selectbox(key="active_user_select").options if "[Support]" in o)
-    at.selectbox(key="active_user_select").select(support_opt).run()
-    at.button(key="run_compare_btn").click().run()
+
+def test_streamlit_postgres_fallback_shows_dialect_preview_after_login() -> None:
+    at = AppTest.from_file(str(PROJECT_ROOT / "streamlit_app.py"), default_timeout=15).run()
+    _login_app(at, "support_ravi")
     assert not at.exception
     assert not at.error
 
-
-def test_streamlit_app_postgres_fallback_shows_dialect_preview_without_crash() -> None:
-    at = AppTest.from_file(str(PROJECT_ROOT / "streamlit_app.py"), default_timeout=15).run()
-    at.get("button_group")[0].set_value("postgres").run()
+    backend_ctrl = next(bg for bg in at.get("button_group") if bg.key == "backend_selector")
+    backend_ctrl.set_value("postgres").run()
     assert not at.exception
     assert not at.error
 
@@ -49,3 +64,21 @@ def test_streamlit_required_api_fails_closed_when_gateway_unavailable(monkeypatc
     at = AppTest.from_file(str(PROJECT_ROOT / "streamlit_app.py"), default_timeout=15).run()
     assert not at.exception
     assert any("authenticated API is required" in item.value for item in at.error)
+
+
+def test_streamlit_admin_multipage_views_render_without_error() -> None:
+    at = AppTest.from_file(str(PROJECT_ROOT / "streamlit_app.py"), default_timeout=20).run()
+    _login_app(at, "admin_anita")
+    assert not at.exception
+    assert not at.error
+
+    for page_file in (
+        "support_pii.py",
+        "analyst_privacy.py",
+        "company_dbs.py",
+        "admin_stats.py",
+        "admin_iam.py",
+    ):
+        at.switch_page(str(PROJECT_ROOT / "ui" / "app_pages" / page_file)).run()
+        assert not at.exception, f"Exception on {page_file}: {at.exception}"
+        assert not at.error, f"Error on {page_file}: {[e.value for e in at.error]}"

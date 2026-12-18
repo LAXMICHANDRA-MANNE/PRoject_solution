@@ -1,0 +1,648 @@
+"""Shared runtime helpers, strict JWT session plumbing, and service adapters for Streamlit pages."""
+
+from __future__ import annotations
+
+import os
+import sys
+from dataclasses import asdict
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+import requests
+import streamlit as st
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from config.settings import settings
+from src.ai import AIGuardrailError, BFSIReadOnlyAIBot, LLMConfigurationError
+from src.api.auth import create_access_token, decode_token_claims
+from src.api.user_store import UserAccount, UserStore
+from src.audit.logger import AuditEntry, AuditLogger
+from src.db.checksum import compute_database_snapshot
+from src.db.connections_registry import CompanyConnectionRegistry
+from src.db.connector import DatabaseConnector
+from src.engine import MaskingEngine, MaskingEngineError
+from src.engine.guard import enforce_inference_guard
+from src.engine.rewriter import rewrite_query_ast
+from src.engine.validator import validate_and_normalize_sql
+from src.nlp.analyzer import analyze_table_sentiment
+from src.policy.registry import PolicyEngine
+from src.privacy.jobs import EquivalenceJobRunner
+from src.scanner.detector import PIIScanner
+
+PRESET_QUERIES: Dict[str, str] = {
+    "Customer + Card + Balance (RBAC Overview)": (
+        "SELECT c.customer_id, c.cust_nm, c.mob_no, c.emailid, "
+        "a.account_no, a.curr_bal, cd.CARD_NO, cd.CARD_STATUS "
+        "FROM customers c "
+        "JOIN accounts a ON c.customer_id = a.customer_id "
+        "JOIN cards cd ON a.account_no = cd.LINKED_ACCT "
+        "LIMIT 10"
+    ),
+    "KYC & Hidden PAN Column (col_7)": (
+        "SELECT l.app_id, l.customer_id, l.loan_type, l.declared_income_inr, "
+        "l.credit_score, l.col_7, l.decision "
+        "FROM loan_applications l "
+        "WHERE l.decision = 'REJECTED' "
+        "LIMIT 10"
+    ),
+    "KYC Records & JSON Meta (PAN, Aadhaar, JSON)": (
+        "SELECT k.kyc_id, k.customer_id, k.pan_no, k.aadhaar_no, k.kyc_status, k.kyc_meta "
+        "FROM kyc_records k "
+        "LIMIT 10"
+    ),
+    "Support Tickets (Inline Hinglish/Card/Phone Scrubbing)": (
+        "SELECT t.ticket_id, t.customer_id, t.category, t.priority, t.ticket_text, t.notes "
+        "FROM support_tickets t "
+        "WHERE t.category = 'Card - Lost/Stolen' "
+        "LIMIT 10"
+    ),
+    "NRI International Customers (SSN & US Contact)": (
+        "SELECT i.customer_id, i.ssn, i.us_addr, i.us_city, i.us_state, i.us_phone, i.residency_status "
+        "FROM international_customers i "
+        "LIMIT 10"
+    ),
+    "Analyst Join & Aggregation (HMAC Consistency Check)": (
+        "SELECT c.customer_id, c.city, COUNT(a.account_no) AS acct_count "
+        "FROM customers c "
+        "JOIN accounts a ON c.customer_id = a.customer_id "
+        "GROUP BY c.customer_id, c.city "
+        "LIMIT 10"
+    ),
+    "Select Wildcard Expansion (SELECT * FROM cards)": (
+        "SELECT * FROM cards LIMIT 10"
+    ),
+    "Blocked Attack Test: Inference Filter on Balance": (
+        "SELECT customer_id, account_no, curr_bal FROM accounts WHERE curr_bal > 100000 LIMIT 10"
+    ),
+    "Blocked Attack Test: SQL Injection / DDL": (
+        "SELECT * FROM customers; DROP TABLE customers;"
+    ),
+}
+
+
+def resolve_secret_value(key: str, default: str = "") -> str:
+    env_val = os.getenv(key, "").strip()
+    if env_val:
+        return env_val
+    try:
+        if key in st.secrets:
+            val = str(st.secrets[key]).strip()
+            if val:
+                return val
+    except Exception:
+        pass
+    return default
+
+
+def resolve_secret_db_url(backend: str) -> Optional[str]:
+    key = {"postgres": "POSTGRES_URL", "mysql": "MYSQL_URL"}.get(backend)
+    if not key:
+        return None
+    val = resolve_secret_value(key)
+    return val or None
+
+
+@st.cache_resource
+def get_embedded_stores() -> Dict[str, Any]:
+    """Shared encrypted identity, audit, connection registry, and job runner stores for embedded mode."""
+    return {
+        "user_store": UserStore(),
+        "audit_logger": AuditLogger(),
+        "connections_registry": CompanyConnectionRegistry(),
+        "job_runner": EquivalenceJobRunner(),
+        "policy_engine": PolicyEngine(),
+    }
+
+
+@st.cache_resource
+def init_backend_services(
+    backend: str,
+    db_url_override: Optional[str] = None,
+) -> Tuple[Dict[str, Any] | None, str | None, bool]:
+    """Initialize embedded DB connector and scanner with Postgres/MySQL dialect-preview fallback."""
+    stores = get_embedded_stores()
+    live_error: Optional[str] = None
+    try:
+        connector = DatabaseConnector(backend=backend, db_url=db_url_override)
+        connector.ping()
+        scanner = PIIScanner()
+        report = scanner.scan_database(connector)
+        policy_engine: PolicyEngine = stores["policy_engine"]
+        policy_engine.load_scan_tags(report.to_tag_map())
+        return {
+            "connector": connector,
+            "scanner": scanner,
+            "report": report,
+            "policy_engine": policy_engine,
+            "audit_logger": stores["audit_logger"],
+            "user_store": stores["user_store"],
+            "connections_registry": stores["connections_registry"],
+            "job_runner": stores["job_runner"],
+            "target_dialect": backend,
+        }, None, True
+    except Exception as exc:
+        live_error = str(exc)
+
+    if backend == "sqlite":
+        return None, live_error, False
+
+    try:
+        fallback_conn = DatabaseConnector(backend="sqlite")
+        fallback_conn.ping()
+        scanner = PIIScanner()
+        report = scanner.scan_database(fallback_conn)
+        policy_engine = stores["policy_engine"]
+        policy_engine.load_scan_tags(report.to_tag_map())
+        notice = (
+            f"No live `{backend}` server reachable (`{live_error.splitlines()[0]}`). "
+            f"Running in **dialect preview + SQLite execution fallback** mode "
+            f"(exact `{backend}` AST-rewritten SQL alongside live masked results)."
+        )
+        return {
+            "connector": fallback_conn,
+            "scanner": scanner,
+            "report": report,
+            "policy_engine": policy_engine,
+            "audit_logger": stores["audit_logger"],
+            "user_store": stores["user_store"],
+            "connections_registry": stores["connections_registry"],
+            "job_runner": stores["job_runner"],
+            "target_dialect": backend,
+        }, notice, False
+    except Exception as fallback_exc:
+        return None, f"{live_error} | Fallback SQLite failed: {fallback_exc}", False
+
+
+def api_available(api_url: str) -> bool:
+    try:
+        resp = requests.get(f"{api_url}/health", timeout=0.8)
+        return resp.status_code == 200
+    except requests.RequestException:
+        return False
+
+
+def api_request(api_url: str, token: str, method: str, path: str, **kwargs: Any) -> Any:
+    """Call an authenticated FastAPI gateway endpoint and raise MaskingEngineError on auth/policy errors."""
+    response = requests.request(
+        method,
+        f"{api_url}{path}",
+        headers={"Authorization": f"Bearer {token}"},
+        timeout=20,
+        **kwargs,
+    )
+    if response.status_code == 401:
+        raise MaskingEngineError("Your sign-in expired or was revoked. Sign in again.", code="AUTH_REQUIRED")
+    if response.status_code == 403:
+        detail = response.json().get("detail", {})
+        if isinstance(detail, dict):
+            raise MaskingEngineError(detail.get("message", "Not permitted."), code=detail.get("code", "FORBIDDEN"))
+        raise MaskingEngineError(str(detail), code="FORBIDDEN")
+    if response.status_code == 503:
+        try:
+            detail = response.json().get("detail", "Service unavailable.")
+        except ValueError:
+            detail = "Service unavailable."
+        if isinstance(detail, dict):
+            raise RuntimeError(detail.get("message", str(detail)))
+        raise RuntimeError(str(detail))
+    if response.status_code >= 400:
+        try:
+            detail = response.json().get("detail", response.text)
+        except ValueError:
+            detail = response.text
+        raise RuntimeError(str(detail))
+    return response.json()
+
+
+def authenticate_session(
+    *,
+    use_api: bool,
+    api_url: str,
+    username: str,
+    password: str,
+    purpose: str,
+) -> Dict[str, Any]:
+    """Authenticate credentials against FastAPI or embedded encrypted UserStore + JWT."""
+    if use_api:
+        resp = requests.post(
+            f"{api_url}/auth/login",
+            json={"username": username.strip(), "password": password, "purpose": purpose.strip()},
+            timeout=5,
+        )
+        if resp.status_code == 401:
+            raise MaskingEngineError("Invalid username, password, or inactive account.", code="AUTH_FAILED")
+        resp.raise_for_status()
+        return resp.json()
+
+    stores = get_embedded_stores()
+    user_store: UserStore = stores["user_store"]
+    audit_logger: AuditLogger = stores["audit_logger"]
+    user = user_store.authenticate(username, password)
+    now_iso = datetime.now(timezone.utc).isoformat()
+    if not user:
+        audit_logger.log_event(
+            AuditEntry(
+                ts_utc=now_iso,
+                username=username.strip(),
+                role="ANONYMOUS",
+                backend="embedded_auth",
+                status="BLOCKED",
+                original_sql=f"LOGIN_FAILED user={username.strip()}",
+                error_code="AUTH_FAILED",
+                error_message="Invalid username, password, or inactive account.",
+                purpose=purpose.strip() or "Authentication attempt",
+                event_category="AUTH",
+                risk_score=65.0,
+            )
+        )
+        raise MaskingEngineError("Invalid username, password, or inactive account.", code="AUTH_FAILED")
+
+    token = create_access_token(user)
+    audit_logger.log_event(
+        AuditEntry(
+            ts_utc=now_iso,
+            username=user.username,
+            role=user.role,
+            backend="embedded_auth",
+            status="ALLOWED",
+            original_sql=f"LOGIN_SUCCESS role={user.role}",
+            department=user.department,
+            manager_username=user.manager_username or "",
+            purpose=purpose.strip() or user.purpose_scope,
+            event_category="AUTH",
+        )
+    )
+    return {"access_token": token, "token_type": "bearer", "user": asdict(user)}
+
+
+def get_current_authenticated_user() -> Optional[UserAccount]:
+    """Validate stored session JWT and return the active UserAccount or None."""
+    token = st.session_state.get("auth_token")
+    if not token:
+        return None
+    use_api = bool(st.session_state.get("use_api", False))
+    api_url = st.session_state.get("api_url", settings.api_base_url)
+    if use_api:
+        user_dict = st.session_state.get("auth_user")
+        if not user_dict:
+            return None
+        try:
+            refreshed = api_request(api_url, token, "GET", "/auth/me")
+            st.session_state["auth_user"] = refreshed
+            return UserAccount(**refreshed)
+        except Exception:
+            clear_auth_session()
+            return None
+
+    try:
+        stores = get_embedded_stores()
+        account, _ = decode_token_claims(
+            token,
+            expected_type="access",
+            user_store=stores["user_store"],
+        )
+        st.session_state["auth_user"] = asdict(account)
+        return account
+    except Exception:
+        clear_auth_session()
+        return None
+
+
+def clear_auth_session() -> None:
+    for key in (
+        "auth_token",
+        "refresh_token",
+        "auth_user",
+        "api_scan_report",
+        "last_query_result",
+        "ai_chat_history",
+    ):
+        st.session_state.pop(key, None)
+
+
+def _transpile_target_sql(
+    services: Dict[str, Any],
+    sql: str,
+    role: str,
+    target_dialect: str,
+) -> str:
+    connector: DatabaseConnector = services["connector"]
+    policy_engine: PolicyEngine = services["policy_engine"]
+    schema = connector.get_schema()
+    validated = validate_and_normalize_sql(sql=sql, schema=schema, dialect=target_dialect)
+    enforce_inference_guard(validated=validated, role=role, policy_engine=policy_engine, schema=schema)
+    rewritten = rewrite_query_ast(validated=validated, role=role, policy_engine=policy_engine, schema=schema)
+    return rewritten.rewritten_sql
+
+
+def execute_masked_query(
+    *,
+    sql: str,
+    purpose: str = "",
+    connection_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Execute a masked read-only SQL query via FastAPI or embedded MaskingEngine."""
+    backend = st.session_state.get("selected_backend", "sqlite")
+    use_api = bool(st.session_state.get("use_api", False))
+    api_url = st.session_state.get("api_url", settings.api_base_url)
+
+    if use_api:
+        return api_request(
+            api_url,
+            st.session_state["auth_token"],
+            "POST",
+            "/query",
+            json={
+                "sql": sql,
+                "backend": backend,
+                "purpose": purpose,
+                "connection_id": connection_id,
+            },
+        )
+
+    user = get_current_authenticated_user()
+    if user is None:
+        raise MaskingEngineError("Authentication required.", code="AUTH_REQUIRED")
+
+    services, _, is_live_target = init_backend_services(backend, resolve_secret_db_url(backend))
+    if services is None:
+        raise RuntimeError("Database backend is unavailable.")
+
+    audit_logger: AuditLogger = services["audit_logger"]
+    now_iso = datetime.now(timezone.utc).isoformat()
+    connector: DatabaseConnector = (
+        services["connections_registry"].build_connector(connection_id)
+        if connection_id
+        else services["connector"]
+    )
+    try:
+        if connection_id:
+            rep = services["scanner"].scan_database(connector)
+            pe = PolicyEngine()
+            pe.load_scan_tags(rep.to_tag_map())
+            engine = MaskingEngine(connector=connector, policy_engine=pe)
+            effective_live = True
+        else:
+            engine = MaskingEngine(connector=connector, policy_engine=services["policy_engine"])
+            effective_live = is_live_target
+
+        try:
+            res = engine.execute_query(sql=sql, role=user.role)
+            display_sql = (
+                res.rewritten_sql
+                if effective_live
+                else _transpile_target_sql(services, sql=sql, role=user.role, target_dialect=backend)
+            )
+        except MaskingEngineError as exc:
+            audit_logger.log_event(
+                AuditEntry(
+                    ts_utc=now_iso,
+                    username=user.username,
+                    role=user.role,
+                    backend=connection_id or backend,
+                    status="BLOCKED",
+                    error_code=exc.code,
+                    error_message=str(exc),
+                    original_sql=sql,
+                    tags_triggered=[],
+                    department=user.department,
+                    manager_username=user.manager_username or "",
+                    purpose=purpose or user.purpose_scope,
+                    event_category="SQL_QUERY",
+                    risk_score=75.0,
+                )
+            )
+            raise
+
+        tags = sorted({d.tag for d in res.decisions})
+        audit_logger.log_event(
+            AuditEntry(
+                ts_utc=now_iso,
+                username=user.username,
+                role=user.role,
+                backend=connection_id or (backend if effective_live else f"{backend}->sqlite_fallback"),
+                status="ALLOWED",
+                original_sql=res.original_sql,
+                rewritten_sql=display_sql,
+                tags_triggered=tags,
+                row_count=res.row_count,
+                latency_ms=res.total_ms,
+                department=user.department,
+                manager_username=user.manager_username or "",
+                purpose=purpose or user.purpose_scope,
+                event_category="SQL_QUERY",
+                risk_score=10.0 if any(t != "PUBLIC_NON_PII" for t in tags) else 0.0,
+            )
+        )
+        return {
+            "role": res.role,
+            "backend": backend,
+            "is_live_target": effective_live,
+            "original_sql": res.original_sql,
+            "rewritten_sql": display_sql,
+            "columns": res.columns,
+            "rows": res.rows,
+            "row_count": res.row_count,
+            "decisions": [asdict(d) for d in res.decisions],
+            "metrics": {
+                "validate_ms": res.validate_ms,
+                "guard_ms": res.guard_ms,
+                "rewrite_ms": res.rewrite_ms,
+                "db_ms": res.db_ms,
+                "total_ms": res.total_ms,
+            },
+        }
+    finally:
+        if connection_id:
+            connector.close()
+
+
+def fetch_scan_report(force_rescan: bool = False) -> Dict[str, Any]:
+    backend = st.session_state.get("selected_backend", "sqlite")
+    use_api = bool(st.session_state.get("use_api", False))
+    api_url = st.session_state.get("api_url", settings.api_base_url)
+
+    if use_api:
+        cached = st.session_state.get("api_scan_report")
+        if force_rescan or not cached or cached.get("backend") != backend:
+            cached = api_request(
+                api_url,
+                st.session_state["auth_token"],
+                "POST",
+                "/scan",
+                json={"backend": backend},
+            )
+            st.session_state["api_scan_report"] = cached
+        return cached
+
+    services, _, _ = init_backend_services(backend, resolve_secret_db_url(backend))
+    assert services is not None
+    if force_rescan:
+        report = services["scanner"].scan_database(services["connector"])
+        services["policy_engine"].load_scan_tags(report.to_tag_map())
+        services["report"] = report
+    return services["report"].to_dict()
+
+
+def fetch_policies() -> Dict[str, Any]:
+    use_api = bool(st.session_state.get("use_api", False))
+    api_url = st.session_state.get("api_url", settings.api_base_url)
+    if use_api:
+        return api_request(api_url, st.session_state["auth_token"], "GET", "/policies")
+    stores = get_embedded_stores()
+    pe: PolicyEngine = stores["policy_engine"]
+    return {
+        "default_action": pe.default_action,
+        "roles": pe.roles,
+        "manual_overrides": pe.manual_overrides,
+        "tag_map": pe.tag_map,
+    }
+
+
+def fetch_audit_data(
+    *,
+    limit: int = 100,
+    status_filter: Optional[str] = None,
+    role_filter: Optional[str] = None,
+    category_filter: Optional[str] = None,
+    search_text: Optional[str] = None,
+) -> Dict[str, Any]:
+    use_api = bool(st.session_state.get("use_api", False))
+    api_url = st.session_state.get("api_url", settings.api_base_url)
+    if use_api:
+        params: Dict[str, Any] = {"limit": limit}
+        if status_filter:
+            params["status"] = status_filter
+        if role_filter:
+            params["role"] = role_filter
+        if category_filter:
+            params["event_category"] = category_filter
+        if search_text:
+            params["search"] = search_text
+        return api_request(api_url, st.session_state["auth_token"], "GET", "/audit", params=params)
+
+    user = get_current_authenticated_user()
+    stores = get_embedded_stores()
+    al: AuditLogger = stores["audit_logger"]
+    eff_user = None if (user and user.role == "Admin") else (user.username if user else "")
+    return {
+        "summary": al.get_summary(),
+        "events": al.get_recent_events(
+            limit=limit,
+            status=status_filter,
+            role=role_filter if (user and user.role == "Admin") else (user.role if user else None),
+            username=eff_user,
+            event_category=category_filter,
+            search_text=search_text,
+        ),
+    }
+
+
+def fetch_admin_statistics() -> Dict[str, Any]:
+    use_api = bool(st.session_state.get("use_api", False))
+    api_url = st.session_state.get("api_url", settings.api_base_url)
+    if use_api:
+        return api_request(api_url, st.session_state["auth_token"], "GET", "/audit/stats")
+    stores = get_embedded_stores()
+    stats = stores["audit_logger"].get_admin_statistics()
+    users = stores["user_store"].list_users()
+    stats["active_users"] = sum(1 for u in users if u.is_active)
+    stats["total_users"] = len(users)
+    stats["registered_connections"] = len(stores["connections_registry"].list_connections())
+    stats["equivalence_jobs"] = len(stores["job_runner"].list_jobs(limit=200))
+    return stats
+
+
+def run_ai_bot_query(
+    *,
+    prompt: str,
+    provider: Optional[str] = None,
+    gemini_key: Optional[str] = None,
+    openai_key: Optional[str] = None,
+) -> Dict[str, Any]:
+    backend = st.session_state.get("selected_backend", "sqlite")
+    use_api = bool(st.session_state.get("use_api", False))
+    api_url = st.session_state.get("api_url", settings.api_base_url)
+    last_res = st.session_state.get("last_query_result") or {}
+
+    if use_api:
+        return api_request(
+            api_url,
+            st.session_state["auth_token"],
+            "POST",
+            "/ai/chat",
+            json={
+                "prompt": prompt,
+                "backend": backend,
+                "context_sql": last_res.get("original_sql"),
+                "context_rows": last_res.get("rows", [])[:20] if last_res.get("rows") else None,
+                "provider": provider,
+            },
+        )
+
+    user = get_current_authenticated_user()
+    if user is None:
+        raise MaskingEngineError("Authentication required.", code="AUTH_REQUIRED")
+    services, _, _ = init_backend_services(backend, resolve_secret_db_url(backend))
+    assert services is not None
+    audit_logger: AuditLogger = services["audit_logger"]
+    now_iso = datetime.now(timezone.utc).isoformat()
+    gem = gemini_key or resolve_secret_value("GEMINI_API_KEY")
+    oai = openai_key or resolve_secret_value("OPENAI_API_KEY")
+    try:
+        bot = BFSIReadOnlyAIBot(
+            connector=services["connector"],
+            policy_engine=services["policy_engine"],
+            provider_override=provider,
+            gemini_key_override=gem,
+            openai_key_override=oai,
+        )
+        resp = bot.answer_and_summarize(
+            prompt,
+            role=user.role,
+            context_rows=last_res.get("rows", [])[:20] if last_res.get("rows") else None,
+            context_sql=last_res.get("original_sql"),
+        )
+        audit_logger.log_event(
+            AuditEntry(
+                ts_utc=now_iso,
+                username=user.username,
+                role=user.role,
+                backend=backend,
+                status="ALLOWED",
+                original_sql=f"AI_CHAT intent={resp.intent} prompt={prompt[:120]}",
+                rewritten_sql=resp.rewritten_sql,
+                row_count=resp.row_count,
+                latency_ms=resp.latency_ms,
+                department=user.department,
+                manager_username=user.manager_username or "",
+                purpose="AI Summarizer & Automator query",
+                event_category="AI_BOT",
+            )
+        )
+        return resp.to_dict()
+    except AIGuardrailError as exc:
+        audit_logger.log_event(
+            AuditEntry(
+                ts_utc=now_iso,
+                username=user.username,
+                role=user.role,
+                backend=backend,
+                status="AI_BLOCKED",
+                original_sql=prompt,
+                error_code=exc.code,
+                error_message=str(exc),
+                department=user.department,
+                manager_username=user.manager_username or "",
+                purpose="Blocked AI guardrail violation",
+                event_category="AI_BOT",
+                risk_score=90.0,
+            )
+        )
+        raise MaskingEngineError(str(exc), code=exc.code) from exc
+    except LLMConfigurationError as exc:
+        raise RuntimeError(str(exc)) from exc

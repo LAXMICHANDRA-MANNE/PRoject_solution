@@ -1,4 +1,4 @@
-"""Role-based masking policy loader, manual tag override store, and Deny-by-Default resolver."""
+"""Role-based masking policy loader, manual tag override store, runtime RBAC editor, and Deny-by-Default resolver."""
 
 from __future__ import annotations
 
@@ -9,7 +9,9 @@ from typing import Any, Dict, List, Optional
 
 import yaml
 
-from config.settings import MASKING_POLICY_PATH, TAG_OVERRIDES_PATH
+from config.settings import MASKING_POLICY_PATH, ROLE_POLICIES_PATH, TAG_OVERRIDES_PATH
+
+SUPPORTED_ACTIONS = {"RAW", "PARTIAL", "HASH", "GENERALIZE", "REDACT", "SCRUB_TEXT", "DENY"}
 
 
 @dataclass(frozen=True)
@@ -22,12 +24,14 @@ class MaskingDecision:
     action: str
     source: str
     partial_spec: Optional[Dict[str, Any]] = None
+    generalize_spec: Optional[Dict[str, Any]] = None
     redact_label: str = "[REDACTED]"
 
 
 class PolicyEngine:
     """
-    Resolves column sensitivity tags and RBAC masking actions from YAML policy.
+    Resolves column sensitivity tags and RBAC masking actions from YAML policy
+    plus Admin-persisted role overrides.
 
     Enforces Deny-by-Default whenever a column has no known classification or
     an unrecognized tag.
@@ -37,16 +41,19 @@ class PolicyEngine:
         self,
         policy_path: Optional[Path] = None,
         overrides_path: Optional[Path] = None,
+        role_policies_path: Optional[Path] = None,
     ) -> None:
         self.policy_path = policy_path or MASKING_POLICY_PATH
         self.overrides_path = overrides_path or TAG_OVERRIDES_PATH
+        self.role_policies_path = role_policies_path or ROLE_POLICIES_PATH
         self.policy: Dict[str, Any] = {}
         self.tag_map: Dict[str, Dict[str, str]] = {}
         self.manual_overrides: Dict[str, Dict[str, str]] = {}
+        self.custom_roles: Dict[str, Dict[str, Any]] = {}
         self.reload()
 
     def reload(self) -> None:
-        """Load YAML masking policy and any persisted manual tag overrides."""
+        """Load YAML masking policy, persisted manual tag overrides, and Admin role overrides."""
         with self.policy_path.open("r", encoding="utf-8") as handle:
             self.policy = yaml.safe_load(handle)
 
@@ -54,7 +61,16 @@ class PolicyEngine:
         self.unknown_tag = str(self.policy.get("unknown_tag", "UNKNOWN"))
         self.redaction_labels = self.policy.get("redaction_labels", {})
         self.partial_formats = self.policy.get("partial_formats", {})
-        self.roles = self.policy.get("roles", {})
+        self.generalize_rules = self.policy.get("generalize_rules", {})
+        self.roles: Dict[str, Dict[str, Any]] = dict(self.policy.get("roles", {}))
+
+        if self.role_policies_path.exists():
+            with self.role_policies_path.open("r", encoding="utf-8") as handle:
+                self.custom_roles = json.load(handle)
+            for role_name, role_cfg in self.custom_roles.items():
+                self.roles[role_name] = role_cfg
+        else:
+            self.custom_roles = {}
 
         if self.overrides_path.exists():
             with self.overrides_path.open("r", encoding="utf-8") as handle:
@@ -91,6 +107,39 @@ class PolicyEngine:
                 json.dump(self.manual_overrides, handle, indent=2, sort_keys=True)
             return True
         return False
+
+    def upsert_role_policy(
+        self,
+        role_name: str,
+        *,
+        description: str,
+        policies: Dict[str, str],
+        allow_filter_on_masked: bool = False,
+        allow_unknown_columns: bool = False,
+    ) -> Dict[str, Any]:
+        """Admin-only creation or update of a role's masking policy rules."""
+        clean_role = role_name.strip()
+        if not clean_role:
+            raise ValueError("Role name cannot be empty.")
+        normalized_policies: Dict[str, str] = {}
+        for tag, act in policies.items():
+            upper_act = str(act).strip().upper()
+            if upper_act not in SUPPORTED_ACTIONS:
+                raise ValueError(f"Unsupported masking action '{act}' for tag '{tag}'.")
+            normalized_policies[tag] = upper_act
+
+        cfg = {
+            "description": description.strip() or f"Custom RBAC role {clean_role}",
+            "allow_filter_on_masked": bool(allow_filter_on_masked),
+            "allow_unknown_columns": bool(allow_unknown_columns),
+            "policies": normalized_policies,
+        }
+        self.custom_roles[clean_role] = cfg
+        self.roles[clean_role] = cfg
+        self.role_policies_path.parent.mkdir(parents=True, exist_ok=True)
+        with self.role_policies_path.open("w", encoding="utf-8") as handle:
+            json.dump(self.custom_roles, handle, indent=2, sort_keys=True)
+        return cfg
 
     def list_roles(self) -> List[str]:
         return list(self.roles.keys())
@@ -142,5 +191,6 @@ class PolicyEngine:
             action=action,
             source=source,
             partial_spec=self.partial_formats.get(tag) if action == "PARTIAL" else None,
+            generalize_spec=self.generalize_rules.get(tag) if action == "GENERALIZE" else None,
             redact_label=label,
         )
